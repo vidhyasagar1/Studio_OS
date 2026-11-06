@@ -13,7 +13,8 @@ REPO = Path(__file__).resolve().parents[2]
 SRC = REPO / "src"
 APP = SRC / "studioos" / "dashboard" / "app.py"
 PAGES = ["overview", "agents", "projects", "tasks", "workflows", "approvals", "budget", "memory",
-         "quality", "settings", "production", "reports_settings", "studio_control"]
+         "quality", "settings", "production", "reports_settings", "studio_control", "security_access", "governance_overview",
+         "system_health"]
 
 # The orchestrator is built ONCE per database (cache_resource) so the signing key and signed-in
 # principal survive Streamlit reruns, exactly like the real app.

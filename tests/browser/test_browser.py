@@ -91,7 +91,9 @@ def sign_in(browser, name: str, passphrase: str = PASSPHRASE) -> None:
 PAGES = {"overview": "Studio Overview", "projects": "Projects", "agents": "AI Workforce", "tasks": "Task Management",
          "workflows": "Workflow Management", "studio_control": "Scheduler and Studio Director",
          "approvals": "Approval Center", "budget": "Budget", "memory": "Studio Memory",
-         "production": "Production and Unity", "reports_settings": "Reports and Settings"}
+         "production": "Production and Unity", "reports_settings": "Reports and Settings",
+         "governance_overview": "Governance Overview", "security_access": "Security and Access",
+         "system_health": "System Health"}
 
 
 def test_every_page_loads_in_a_real_browser_without_exceptions(app, browser):
@@ -108,7 +110,7 @@ def test_every_page_loads_in_a_real_browser_without_exceptions(app, browser):
 def test_navigation_between_pages_works_from_the_sidebar(app, browser):
     load(browser, app, "overview", "StudioOS")
     links = browser.js("[...document.querySelectorAll('[data-testid=\"stSidebarNav\"] a')].map(a=>a.innerText.trim())")
-    assert "Production and Unity" in links and "Scheduler and Studio Director" in links and len(links) >= 11
+    assert "Production and Unity" in links and "Scheduler and Studio Director" in links and len(links) >= 14
     browser.click_text("a", "Projects")
     browser.wait_for("location.pathname.endsWith('/projects')", what="navigation to /projects")
     browser.wait_for("document.body.innerText.includes('Create project')")
@@ -212,3 +214,36 @@ def test_the_server_listens_on_localhost_only(app):
     s.settimeout(3)
     assert s.connect_ex(("127.0.0.1", APP_PORT)) == 0
     s.close()
+
+
+def test_security_dashboard_role_restrictions_and_unauthorized_navigation(app, browser):
+    # signed out: the page explains that sign-in is needed and shows no security data
+    load(browser, app, "security_access", "Sign in")
+    assert "Failed sign-ins" not in browser.text() and "Operators and sessions" not in browser.text()
+    sign_in(browser, "Vera Viewer")
+    browser.wait_for("document.body.innerText.includes('Signed in: Vera Viewer')")
+    browser.click_text("a", "Security and Access")                       # sidebar navigation keeps the session
+    browser.wait_for("document.body.innerText.includes('Project access')", what="the security page")
+    browser.click_text('[role="tab"]', "Security events", contains=True)                        # inactive tab panels are hidden: open each one
+    browser.wait_for("document.body.innerText.includes('manage_operators')", what="the viewer's permission notice")
+    browser.click_text('[role="tab"]', "Operators and sessions", contains=True)
+    browser.wait_for("document.body.innerText.includes('Operator administration needs')", what="the operator-admin notice")
+    assert "Failed sign-ins" not in browser.text() and "Disable operator" not in browser.text()
+    browser.click_text("a", "System Health")                              # health is readable by any verified human
+    browser.wait_for("document.body.innerText.includes('health check')", what="system health for a viewer")
+    browser.click_text('[role="tab"]', "Migrations", contains=True)
+    browser.wait_for("document.body.innerText.includes('Schema version')", what="the migrations tab")
+    assert "13 / 13" in browser.text()
+    browser.click_text("button", "Sign out")
+    browser.wait_for("document.body.innerText.includes('Operator name')")
+    sign_in(browser, "Vidhya")                                            # the studio owner sees the security data
+    browser.wait_for("document.body.innerText.includes('Signed in: Vidhya')")
+    browser.click_text("a", "Security and Access")
+    browser.wait_for("document.body.innerText.includes('Project access')", what="the security page")
+    browser.click_text('[role="tab"]', "Security events", contains=True)
+    browser.wait_for("document.body.innerText.includes('Failed sign-ins')", what="security metrics for the owner")
+    assert "Audit chain" in browser.text()
+    browser.click_text('[role="tab"]', "Operators and sessions", contains=True)
+    browser.wait_for("document.body.innerText.includes('Create operator')", what="operator administration for the owner")
+    assert browser.js("document.querySelectorAll('[data-testid=\"stException\"]').length") == 0
+    assert browser.dialogs == []

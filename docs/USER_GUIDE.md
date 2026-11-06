@@ -9,7 +9,7 @@
 3. `scripts\run_dashboard.bat`, then sign in from the sidebar. Without signing in the dashboard is **read-only**; a
    `viewer` is read-only too. The name you type anywhere else carries no authority.
 
-## Pages (eleven, in this order; details in `docs/DASHBOARD.md`)
+## Pages (fourteen, in this order; details in `docs/DASHBOARD.md`)
 - **Studio Overview** - studio name, active projects, project health with reasons, task totals, pending approvals, budget
   utilization (n/a until a budget is approved), recent decisions and audit events, production warnings.
 - **Projects** - create (members-only, you become the owner), edit, milestones, team, **members and roles** (owner, admin, operator,
@@ -20,6 +20,14 @@
 - **Task Management** - list and board, filters, create (acceptance criteria required), assign, transition, dependencies,
   blockers, approval state. **Owners** can change a task's approval requirement.
 - **Workflow Management** - templates (incl. the 35-stage `RPG_STUDIO_PIPELINE`), runs, stage dependencies, recovery state.
+- **Governance Overview** - read-only: pending approvals, approval history, policy decisions, budget usage and reservations, limited to the
+  projects you may view. Decide approvals on *Governance and Approvals*.
+- **Security and Access** - project access overview (mode, members, roles, your role, warnings for legacy open projects) and membership
+  history; studio owners also see security events, denials, failed sign-ins and the audit-chain status, and administer operators (inspect
+  permissions, change role, disable / re-enable, end sessions, create) - every destructive action needs a confirmation box and the backend
+  enforces the permission.
+- **System Health** - health checks, schema and migrations, agent / workflow / execution health, Unity configuration (Unity validated with a
+  real installation: **no**), backup status and integrity, audit chain. Readable by any signed-in operator.
 - **Scheduler and Studio Director** - plan preview (rule-based, creates nothing), create a workflow from a plan, run controls, scheduler
   preview (eligible/blocked with reasons), run ONE task, execution history, assignments, failed tasks (inspect, retry/resume, cancel),
   partial work and checkpoints.

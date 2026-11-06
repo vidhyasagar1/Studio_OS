@@ -19,7 +19,8 @@ DOCS = ["README.md", "CLAUDE.md", "docs/ARCHITECTURE.md", "docs/PROJECT_STATUS.m
 SCRIPTS = ["setup.bat", "health_check.bat", "run_dashboard.bat", "run_tests.bat"]
 PAGE_TITLES = ["Studio Overview", "Projects", "AI Workforce", "Task Management", "Workflow Management",
                "Governance and Approvals", "Budget and Finance", "Studio Memory", "Production and Unity",
-               "Reports and Settings", "Scheduler and Studio Director"]
+               "Reports and Settings", "Scheduler and Studio Director", "Governance Overview", "Security and Access",
+               "System Health"]
 
 
 def test_core_and_database_initialize_and_are_healthy(orch):

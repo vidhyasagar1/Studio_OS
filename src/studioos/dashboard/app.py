@@ -17,9 +17,9 @@ from studioos.core.config import load_settings  # noqa: E402
 from studioos.core.exceptions import AuthenticationError  # noqa: E402
 from studioos.core.logging_config import setup_logging  # noqa: E402
 from studioos.dashboard.components.ui import current_principal, inject_css, md_escape  # noqa: E402
-from studioos.dashboard.views import (agents, approvals, budget, memory, overview,  # noqa: E402
-                                      production, projects, reports_settings, studio_control,
-                                      tasks, workflows)
+from studioos.dashboard.views import (agents, approvals, budget, governance_overview, memory,  # noqa: E402
+                                      overview, production, projects, reports_settings, security_access,
+                                      studio_control, system_health, tasks, workflows)
 from studioos.studio.orchestrator import StudioOrchestrator  # noqa: E402
 
 st.set_page_config(page_title="StudioOS", page_icon="🎮", layout="wide")
@@ -69,17 +69,24 @@ st.sidebar.title("🎮 StudioOS")
 sidebar_auth(orchestrator)
 st.sidebar.caption("Records and coordinates work. Registered agents are definitions, not running AIs. "
                    "Signed-in identity is verified; names typed anywhere else carry no authority.")
-nav = st.navigation([
-    _page(overview, "Studio Overview", "overview", default=True),
-    _page(projects, "Projects", "projects"),
-    _page(agents, "AI Workforce", "agents"),
-    _page(tasks, "Task Management", "tasks"),
-    _page(workflows, "Workflow Management", "workflows"),
-    _page(studio_control, "Scheduler and Studio Director", "studio_control"),
-    _page(approvals, "Governance and Approvals", "approvals"),
-    _page(budget, "Budget and Finance", "budget"),
-    _page(memory, "Studio Memory", "memory"),
-    _page(production, "Production and Unity", "production"),
-    _page(reports_settings, "Reports and Settings", "reports_settings"),
-])
+nav = st.navigation({
+    "Studio": [
+        _page(overview, "Studio Overview", "overview", default=True),
+        _page(projects, "Projects", "projects"),
+        _page(agents, "AI Workforce", "agents"),
+        _page(tasks, "Task Management", "tasks"),
+        _page(workflows, "Workflow Management", "workflows"),
+        _page(studio_control, "Scheduler and Studio Director", "studio_control"),
+        _page(memory, "Studio Memory", "memory"),
+        _page(production, "Production and Unity", "production"),
+    ],
+    "Governance and operations": [
+        _page(approvals, "Governance and Approvals", "approvals"),
+        _page(governance_overview, "Governance Overview", "governance_overview"),
+        _page(budget, "Budget and Finance", "budget"),
+        _page(security_access, "Security and Access", "security_access"),
+        _page(system_health, "System Health", "system_health"),
+        _page(reports_settings, "Reports and Settings", "reports_settings"),
+    ],
+}, expanded=True)  # 14 pages: do not hide any behind 'View more'
 nav.run()

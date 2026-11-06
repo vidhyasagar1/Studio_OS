@@ -1,0 +1,103 @@
+"""Security and Access: project access overview, security events, failed logins, operator administration.
+
+The page only decides what to show; every read and every action is authorized by the backend (`o.security`, `o.identity`).
+Destructive actions need an explicit confirmation box. The browser never supplies a role or identity: the signed principal is
+read from the verified session and re-verified on each call."""
+import streamlit as st
+
+from ...core.exceptions import StudioOSError
+from ...core.identity import ROLES, Permission
+from ..components.ui import badge, current_principal, md_escape, plain, run_action, table
+
+
+def render(o) -> None:
+    st.header("Security and Access")
+    principal = current_principal(o)
+    if principal is None:
+        st.info("Sign in (sidebar) to see project access and security information.")
+        return
+    admin = Permission.MANAGE_OPERATORS.value in o.identity.permissions_of(principal)
+    tabs = st.tabs(["Project access", "Security events", "Operators and sessions"])
+    with tabs[0]:
+        _project_access(o, principal)
+    with tabs[1]:
+        _events(o, principal) if admin else st.info("Security events are visible to studio owners (manage_operators).")
+    with tabs[2]:
+        _operators(o, principal) if admin else st.info("Operator administration needs the manage_operators permission.")
+
+
+def _project_access(o, principal) -> None:
+    rows = o.security.project_access(principal)
+    if not rows:
+        st.caption("No projects are visible to you.")
+        return
+    table([{"project": md_escape(r["name"], 60), "mode": r["access_mode"], "members": r["members"],
+            "roles": ", ".join(f"{k}:{v}" for k, v in sorted(r["roles"].items())), "owners": ", ".join(r["owners"]),
+            "your role": r["my_role"] or "-", "note": r["warning"]} for r in rows])
+    st.caption("Change membership, roles and the access mode on the Projects page (project owners and admins).")
+    chosen = st.selectbox("Membership history of", [r["project_id"] for r in rows], key="sa_hist",
+                          format_func=lambda i: md_escape(next(r["name"] for r in rows if r["project_id"] == i), 60))
+    table([{"at": h["at"], "operator": md_escape(h["operator"], 60), "change": h["action"], "from": h["role_from"] or "",
+            "to": h["role_to"] or "", "by": md_escape(h["actor"], 60)} for h in o.access.history(chosen)][-100:],
+          "No membership changes recorded.")
+
+
+def _events(o, principal) -> None:
+    fails = o.security.login_failures(principal, 24)
+    c = st.columns(3)
+    c[0].metric("Failed sign-ins (24h)", fails["failed"])
+    c[1].metric("Lockouts (24h)", fails["locked_out"])
+    c[2].metric("Operators with failures", len(fails["by_operator"]))
+    only_denied = st.checkbox("Only denials", value=True, key="sa_denied")
+    limit = st.slider("Events", 10, 500, 100, key="sa_limit")
+    table([{**e, "actor": md_escape(e["actor"], 60), "reason": md_escape(e["reason"], 160)}
+           for e in o.security.security_events(principal, limit, only_denied)], "No matching security events.")
+    chain = o.audit.verify_chain()
+    (st.success if chain["ok"] else st.error)(
+        f"Audit chain: {'verified' if chain['ok'] else 'BROKEN at row ' + str(chain['first_break'])} "
+        f"({chain['hashed']} hashed rows, {chain['legacy_unchained']} legacy)")
+
+
+def _operators(o, principal) -> None:
+    ops = o.security.operators(principal)
+    table([{**r, "name": md_escape(r["name"], 60)} for r in ops])
+    names = [r["name"] for r in ops]
+    who = st.selectbox("Operator", names, key="sa_op") if names else None
+    if who:
+        info = o.identity.describe_operator(who, principal)
+        st.markdown(f"**{md_escape(info['name'])}** - role `{info['role']}` - {'active' if info['active'] else 'DISABLED'}")
+        plain(", ".join(info["permissions"]) or "no operator permissions")
+        table([{"project": p["project_id"], "project role": p["role"]} for p in info["projects"]], "Not a member of any project.")
+        _actions(o, principal, info)
+    with st.expander("Create operator"):
+        with st.form("sa_create"):
+            name = st.text_input("Name", key="sa_new_name")
+            role = st.selectbox("Global role", ROLES, index=ROLES.index("viewer"), key="sa_new_role")
+            secret = st.text_input("Initial passphrase (min 12 characters)", type="password", key="sa_new_secret")
+            if st.form_submit_button("Create operator"):
+                if run_action(lambda: o.identity.create_operator(name, role, secret, principal), "Operator created"):
+                    st.rerun()
+
+
+def _actions(o, principal, info) -> None:
+    name = info["name"]
+    c = st.columns(2)
+    with c[0]:
+        role = st.selectbox("New global role", ROLES, index=ROLES.index(info["role"]), key="sa_role")
+        sure = st.checkbox("I confirm this role change", key="sa_role_ok")
+        if st.button("Change role", key="sa_role_go", disabled=not sure or role == info["role"]):
+            if run_action(lambda: o.identity.set_role(name, role, principal), "Role changed (their sessions end)"):
+                st.rerun()
+    with c[1]:
+        reason = st.text_input("Reason (required to end sessions or disable)", key="sa_reason")
+        sure2 = st.checkbox("I confirm this action", key="sa_dis_ok")
+        if info["active"]:
+            if st.button("End all sessions", key="sa_kill", disabled=not (sure2 and reason.strip())):
+                if run_action(lambda: o.identity.revoke_operator_sessions(name, principal, reason), "Sessions ended"):
+                    st.rerun()
+            if st.button("Disable operator", key="sa_disable", disabled=not sure2):
+                if run_action(lambda: o.identity.deactivate_operator(name, principal), "Operator disabled"):
+                    st.rerun()
+        elif st.button("Re-enable operator", key="sa_enable", disabled=not sure2):
+            if run_action(lambda: o.identity.reactivate_operator(name, principal), "Operator re-enabled"):
+                st.rerun()

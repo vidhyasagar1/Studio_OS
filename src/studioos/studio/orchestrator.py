@@ -38,6 +38,7 @@ from ..workflows.workflow_engine import WorkflowEngine
 from ..workflows.workflow_registry import WorkflowRegistry
 from .director import StudioDirectorService
 from .event_manager import EventManager
+from .security_insights import SecurityInsights
 from .insights import StudioInsights
 from .projects import ProjectService
 from .report_manager import ReportManager
@@ -122,6 +123,7 @@ class StudioOrchestrator:
         self.recovery.executions, self.recovery.unity_runner = self.executions, self.unity_runner
         self.director.policy = self.policy
         self.insights = StudioInsights(self)
+        self.security = SecurityInsights(self)
         for _name in ("memory", "deliverables", "quality", "releases", "recovery"):
             setattr(self.director, _name, getattr(self, _name))
         self.reports = ReportManager(conn, self.tasks.for_component("reports"), self.budget, self.approvals, self.agents,
