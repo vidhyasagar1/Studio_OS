@@ -16,7 +16,7 @@ from pydantic import BaseModel
 
 from ..core.database import transaction, utcnow_iso
 from ..core.exceptions import ConflictError, NotFoundError, PermissionDenied, ValidationFailed
-from ..core.identity import Permission, PrincipalType
+from ..core.identity import Permission, Principal, PrincipalType
 
 ROLES = ("owner", "admin", "operator", "reviewer", "viewer")
 CAPABILITIES = ("view", "contribute", "operate", "execute", "review", "admin", "own")
@@ -29,6 +29,24 @@ ROLE_CAPS: dict[str, frozenset[str]] = {
 }
 GRANTABLE_BY_ADMIN = {"viewer", "reviewer", "operator"}      # admins cannot create admins/owners; owners can
 AGENT_CAPS = frozenset({"view", "contribute"})
+
+# Fine-grained capabilities. Every coarse capability above is exactly the set of fine capabilities listed here, so a role holds a
+# fine capability iff it holds the coarse capability that contains it. Services may check either vocabulary; docs/PROJECT_PERMISSION_MATRIX.md
+# is generated from these tables and a test fails if it drifts.
+FINE_OF_COARSE: dict[str, frozenset[str]] = {
+    "view": frozenset({"project.read", "task.read", "memory.read", "budget.read", "unity.inspect"}),
+    "contribute": frozenset({"task.create", "task.update", "memory.write"}),
+    "operate": frozenset({"task.assign", "workflow.create"}),
+    "execute": frozenset({"workflow.execute", "unity.execute"}),
+    "review": frozenset({"task.review"}),
+    "admin": frozenset({"project.update", "project.manage_members", "budget.manage", "agent.manage"}),
+    "own": frozenset({"project.archive"}),
+}
+FINE_CAPABILITIES = tuple(sorted(c for s in FINE_OF_COARSE.values() for c in s))
+COARSE_OF_FINE: dict[str, str] = {f: c for c, s in FINE_OF_COARSE.items() for f in s}
+ROLE_FINE: dict[str, frozenset[str]] = {
+    r: frozenset(f for c in caps for f in FINE_OF_COARSE[c]) for r, caps in ROLE_CAPS.items()}
+AGENT_FINE = frozenset(f for c in AGENT_CAPS for f in FINE_OF_COARSE[c])
 
 
 class Member(BaseModel):
@@ -67,7 +85,7 @@ class ProjectAccess:
     # ---------------------------------------------------------- authorization
     def check(self, principal, project_id: int, capability: str) -> Optional[str]:
         """None if allowed, else the reason. Never raises for a denial (authentication failures are denials too)."""
-        if capability not in CAPABILITIES:
+        if capability not in CAPABILITIES and capability not in FINE_CAPABILITIES:
             return f"unknown capability '{capability}'"
         try:
             p = self.identity.verify(principal)
@@ -77,7 +95,7 @@ class ProjectAccess:
             return None
         mode = self.access_mode(project_id)
         if p.type is PrincipalType.AGENT:
-            if capability not in AGENT_CAPS:
+            if capability not in AGENT_CAPS and capability not in AGENT_FINE:
                 return f"agents cannot '{capability}' project resources"
             if mode == "open":
                 return None
@@ -87,14 +105,14 @@ class ProjectAccess:
                 "AND status NOT IN ('completed','cancelled')", (project_id, agent_id)).fetchone()[0]
             return None if n else f"agent '{agent_id}' has no open task in project {project_id}"
         # human
-        if capability == "admin" and p.role == "owner":
+        if capability in ("admin", "project.manage_members") and p.role == "owner":
             return None                           # studio administration: may administer membership of any project
         if mode == "open":
             return None
         role = self.role_of(project_id, p.id)
         if role is None:
             return f"'{p.id}' is not a member of project {project_id}"
-        if capability not in ROLE_CAPS[role]:
+        if capability not in ROLE_CAPS[role] and capability not in ROLE_FINE[role]:
             return f"project role '{role}' lacks '{capability}'"
         return None
 
@@ -107,6 +125,36 @@ class ProjectAccess:
                                details={"capability": capability, "reason": why})
             raise PermissionDenied(why)
         return self.identity.verify(principal)
+
+    def authorize(self, actor, project_id: int, capability: str, *, task=None,
+                  human_perm: Optional[Permission] = Permission.OPERATE) -> Optional[Principal]:
+        """Service-boundary authorization shared by every project-scoped service (TaskManager, WorkflowEngine, MemoryManager...).
+        * A Principal is always verified (forged, expired and signed-out ones are refused).
+        * An AGENT principal may only touch the task assigned to it, in every project mode.
+        * Members-only projects need a verified principal, the global permission (humans, when `human_perm`) and the project
+          capability. SYSTEM principals are trusted infrastructure.
+        * Legacy `open` projects keep global-permission-only behaviour and still accept plain-string actors (documented gap that the
+          administrative open -> members transition closes per project).
+        Returns the verified principal (None for a plain-string actor in an open project)."""
+        verified = self.identity.verify(actor) if isinstance(actor, Principal) else None
+        if verified is not None and verified.type is PrincipalType.AGENT and task is not None:
+            if task.assignee_agent_id != verified.id.split(":", 1)[-1]:
+                self._deny_access(actor, project_id, f"agent '{verified.id}' is not assigned to task {task.id}", capability)
+        if self.access_mode(project_id) == "open":
+            return verified
+        if verified is None:
+            self._deny_access(actor, project_id, f"project {project_id} is members-only: a verified principal is required", capability)
+        if verified.type is PrincipalType.HUMAN and human_perm is not None:
+            self.identity.require_human(verified, human_perm)
+        self.require(verified, project_id, capability)
+        return verified
+
+    def _deny_access(self, actor, project_id: int, why: str, capability: str = "") -> None:
+        if self.audit:
+            self.audit.log(actor if isinstance(actor, Principal) else "unknown", "task.access_denied", "project",
+                           str(project_id), category="security", project_id=project_id, result="denied",
+                           details={"capability": capability, "reason": why})
+        raise PermissionDenied(why)
 
     def visible_project_ids(self, principal, all_ids: list[int]) -> list[int]:
         """Projects the caller may at least view. Signed-out callers (None) see only 'open' projects."""

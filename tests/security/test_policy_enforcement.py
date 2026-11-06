@@ -175,8 +175,11 @@ def test_project_memory_reads_with_a_principal_need_membership(orch):
             orch.memory.retrieve(project_id=strict.id, principal=who)
     with pytest.raises(DENIED):
         orch.memory.retrieve(project_id=strict.id, principal="Vidhya")
-    # in-process infrastructure (runtime context) omits the principal: documented residual, still project-scoped
-    assert [e.title for e in orch.memory.retrieve(project_id=strict.id)] == ["Plan"]
+    # Phase 9: no principal means an ANONYMOUS caller, which is refused for members-only projects; trusted in-process
+    # components use the explicit infrastructure view (verified system principal named after the component)
+    with pytest.raises(PermissionDenied, match="members-only"):
+        orch.memory.retrieve(project_id=strict.id)
+    assert [e.title for e in orch.memory.for_component("runtime").retrieve(project_id=strict.id)] == ["Plan"]
     other = orch.tasks.create_project("OtherMem")
     assert orch.memory.retrieve(project_id=other.id, principal=orch.people.operator, include_studio=False) == []
 

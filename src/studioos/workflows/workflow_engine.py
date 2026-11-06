@@ -25,6 +25,14 @@ class WorkflowEngine:
         self.audit, self.events = audit, events
         self._syncing = False
 
+    policy = None            # PolicyManager, injected by the orchestrator
+
+    def _authorize(self, project_id: int, actor, key: str) -> None:
+        """Central project authorization for run controls (`workflow.create|execute|mode`). Without a policy engine (bare
+        unit-test construction) nothing is enforced; the orchestrator always injects one."""
+        if self.policy is not None:
+            self.policy.authorize(key, actor, project_id, resource="workflow")
+
     # ------------------------------------------------------------ bookkeeping
     def _event(self, run_id: int, event: str, actor: str, stage_id: Optional[str] = None, **details: Any):
         self.conn.execute(
@@ -104,6 +112,7 @@ class WorkflowEngine:
 
     def initialize(self, workflow_id: str, project_id: int, actor, mode: str = "planning_only",
                    parameters: Optional[dict[str, Any]] = None) -> WorkflowRun:
+        self._authorize(project_id, actor, "workflow.create")
         if mode not in MODES:
             raise ValidationFailed(f"mode must be one of {MODES}")
         parameters = dict(parameters or {})
@@ -183,6 +192,7 @@ class WorkflowEngine:
 
     def start(self, run_id: int, actor: str) -> WorkflowRun:
         run = self.get_run(run_id)
+        self._authorize(run.project_id, actor, "workflow.execute")
         if run.status != RunStatus.INITIALIZED:
             raise WorkflowError(f"run {run_id} is {run.status.value}; only initialized runs can start")
         with transaction(self.conn):
@@ -193,6 +203,7 @@ class WorkflowEngine:
 
     def pause(self, run_id: int, actor: str) -> WorkflowRun:
         run = self.get_run(run_id)
+        self._authorize(run.project_id, actor, "workflow.execute")
         if run.status != RunStatus.RUNNING:
             raise WorkflowError(f"only a running run can be paused (is {run.status.value})")
         with transaction(self.conn):
@@ -202,6 +213,7 @@ class WorkflowEngine:
 
     def resume(self, run_id: int, actor: str) -> WorkflowRun:
         run = self.get_run(run_id)
+        self._authorize(run.project_id, actor, "workflow.execute")
         if run.status != RunStatus.PAUSED:
             raise WorkflowError(f"only a paused run can be resumed (is {run.status.value})")
         with transaction(self.conn):
@@ -212,6 +224,7 @@ class WorkflowEngine:
 
     def cancel(self, run_id: int, actor: str, reason: str = "") -> WorkflowRun:
         run = self.get_run(run_id)
+        self._authorize(run.project_id, actor, "workflow.execute")
         if run.status in (RunStatus.COMPLETED, RunStatus.CANCELLED):
             raise WorkflowError(f"run {run_id} is already {run.status.value}")
         with transaction(self.conn):
@@ -230,6 +243,7 @@ class WorkflowEngine:
         if mode not in MODES:
             raise ValidationFailed(f"mode must be one of {MODES}")
         run = self.get_run(run_id)
+        self._authorize(run.project_id, actor, "workflow.mode")
         if run.status in (RunStatus.COMPLETED, RunStatus.CANCELLED):
             raise WorkflowError("cannot change mode of a finished run")
         with transaction(self.conn):
@@ -244,6 +258,7 @@ class WorkflowEngine:
 
     def begin_stage(self, run_id: int, stage_id: str, actor: str, approval_id: Optional[int] = None):
         run = self.get_run(run_id)
+        self._authorize(run.project_id, actor, "workflow.execute")
         if run.mode == "planning_only":
             raise WorkflowError("run is planning-only: stages cannot be started. "
                                 "Switch mode deliberately with switch_mode().")
@@ -256,6 +271,7 @@ class WorkflowEngine:
         return t
 
     def fail_stage(self, run_id: int, stage_id: str, actor: str, reason: str = ""):
+        self._authorize(self.get_run(run_id).project_id, actor, "workflow.execute")
         task_id = self.task_for_stage(run_id, stage_id)
         t = self.tasks.transition(task_id, TaskStatus.FAILED, actor, reason or "stage failed")
         with transaction(self.conn):
@@ -264,6 +280,7 @@ class WorkflowEngine:
         return t
 
     def retry_stage(self, run_id: int, stage_id: str, actor: str):
+        self._authorize(self.get_run(run_id).project_id, actor, "workflow.execute")
         st = self._stage_row(run_id, stage_id)
         if self.get_run(run_id).status in (RunStatus.CANCELLED, RunStatus.COMPLETED):
             raise WorkflowError("run is finished")
@@ -280,6 +297,7 @@ class WorkflowEngine:
 
     def recover(self, run_id: int, actor: str) -> dict[str, list[str]]:
         """Retry every failed stage that has retries left; report the exhausted ones."""
+        self._authorize(self.get_run(run_id).project_id, actor, "workflow.execute")
         retried, exhausted = [], []
         for st in self._stages(run_id):
             if self.tasks.get_task(st["task_id"]).status == TaskStatus.FAILED:

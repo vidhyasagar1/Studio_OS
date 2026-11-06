@@ -5,13 +5,15 @@ Authority is a verified Principal (see core/identity.py). A name string never de
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from datetime import datetime, timedelta
 from typing import Callable, Optional
 
 from ..core.database import transaction, utcnow
 from ..core.exceptions import (ApprovalRequired, ConfigurationError, NotFoundError, ValidationFailed)
-from ..core.identity import Actor, Permission, Principal, actor_name
+from ..core.exceptions import PermissionDenied
+from ..core.identity import ROLE_PERMISSIONS, Actor, Permission, Principal, actor_name
 from ..core.models import (ALLOWED_CURRENCIES, CATEGORY_RISK, EVIDENCE_REQUIRED, ActionCategory, Approval,
                            ApprovalStatus, RiskLevel)
 
@@ -20,6 +22,9 @@ MAX_AMOUNT = 10_000_000
 SPEND_CATEGORIES = frozenset({ActionCategory.PURCHASE, ActionCategory.PAID_SUBSCRIPTION})
 # approvals that name a project, a maximum amount and a currency (a budget revision is scoped the same way)
 SCOPED_CATEGORIES = SPEND_CATEGORIES | {ActionCategory.BUDGET_CHANGE}
+# Labels of NON-human requesters (an agent or a system component). They carry no authority, so an unverified label is acceptable;
+# a human requester must be a verified Principal.
+_NON_HUMAN_LABEL = re.compile(r"(agent|system):[A-Za-z0-9_.-]{1,64}")
 _RISK_ORDER = {RiskLevel.LOW: 0, RiskLevel.MEDIUM: 1, RiskLevel.HIGH: 2, RiskLevel.CRITICAL: 3}
 
 
@@ -28,6 +33,7 @@ class ApprovalManager:
                  default_ttl_hours: int = 72, identity=None, owner_spend_threshold: float = 1000.0):
         self.conn, self.audit, self.clock, self.identity = conn, audit, clock, identity
         self.default_ttl_hours = default_ttl_hours
+        self.policy = None                      # PolicyManager, injected by the orchestrator (project-bound decisions)
         self.owner_spend_threshold = owner_spend_threshold      # scoped approvals above this need an owner
 
     def _now(self) -> str:
@@ -59,6 +65,12 @@ class ApprovalManager:
             raise ValidationFailed("approval text too long")
         if not actor_name(requested_by).strip():
             raise ValidationFailed("requested_by required")
+        if isinstance(requested_by, Principal):
+            if self.identity is not None:
+                self.identity.verify(requested_by)               # forged / expired / signed-out principals are refused
+        elif not _NON_HUMAN_LABEL.fullmatch(str(requested_by).strip()):
+            raise ValidationFailed("a human requester must be a verified principal "
+                                   "(only agent:<id> and system:<component> labels are accepted as plain names)")
         if ttl_hours is not None and not (1 <= ttl_hours <= MAX_TTL_HOURS):
             raise ValidationFailed(f"ttl_hours must be between 1 and {MAX_TTL_HOURS}")
         ev = list(evidence or [])
@@ -88,6 +100,8 @@ class ApprovalManager:
                 risk: Optional[RiskLevel] = None) -> Approval:
         cat = self.validate_request(category, subject, requested_by, details, ttl_hours, project_id,
                                     max_amount, currency, evidence, risk)
+        if project_id is not None and isinstance(requested_by, Principal) and self.policy is not None:
+            self.policy.authorize("approval.request", requested_by, project_id, resource="approval")
         level = RiskLevel(risk) if risk is not None else CATEGORY_RISK[cat.value]
         needs = ("change_governance" if cat in SCOPED_CATEGORIES and max_amount is not None
                  and max_amount > self.owner_spend_threshold else "approve_requests")
@@ -153,13 +167,34 @@ class ApprovalManager:
         ap = self.get(approval_id)
         if ap.status != ApprovalStatus.PENDING:
             raise ValidationFailed(f"approval {approval_id} is already {ap.status.value}")
+        try:
+            if ap.project_id is not None and self.policy is not None:
+                self.policy.authorize("approval.decide", principal, ap.project_id, resource=str(approval_id))
+            sole = self._check_separation_of_duties(ap, who)
+        except PermissionDenied as e:
+            self._audit(who, "approval.decision_refused", approval_id, result="denied", reason=str(e)[:200])
+            raise
         status = ApprovalStatus.APPROVED if approve else ApprovalStatus.REJECTED
         with transaction(self.conn):
             self.conn.execute(
                 "UPDATE approvals SET status=?, decided_by=?, decision_note=?, decided_at=? WHERE id=?",
                 (status.value, who.id, note, self._now(), approval_id))
-            self._audit(who, f"approval.{status.value}", approval_id, note=note, category=ap.category.value)
+            self._audit(who, f"approval.{status.value}", approval_id, note=note, category=ap.category.value,
+                        self_decided=sole, sole_eligible_approver=sole)
         return self.get(approval_id)
+
+    def _check_separation_of_duties(self, ap: Approval, who: Principal) -> bool:
+        """A requester may not decide their own request while another active operator holds the required permission.
+        If the requester is the ONLY eligible approver (a one-person studio) the decision is allowed but recorded as
+        self-decided (returns True) so it is visible in the audit log. Returns False when requester and decider differ."""
+        if (ap.requested_by or "").strip().lower() != who.id.lower():
+            return False
+        others = [r["name"] for r in self.conn.execute("SELECT name, role FROM operators WHERE active=1")
+                  if r["name"].lower() != who.id.lower() and ap.required_permission in ROLE_PERMISSIONS[r["role"]]]
+        if others:
+            raise PermissionDenied("separation of duties: requesters cannot decide their own request while another "
+                                   "authorized approver exists")
+        return True
 
     def revoke(self, approval_id: int, principal: Principal, reason: str) -> Approval:
         """Withdraw an approval. Later consume()/execution checks refuse it."""

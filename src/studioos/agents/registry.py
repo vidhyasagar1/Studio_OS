@@ -101,7 +101,8 @@ class AgentRegistry:
                                         "new_version_recorded": cur.rowcount == 1})
             if not existing:                                  # a brand-new agent leaves REGISTERED immediately
                 to = AgentState.READY if definition.status == AgentStatus.ACTIVE else AgentState.DISABLED
-                self.lifecycle.transition(stored.id, to, "system:registry", "definition loaded", trusted=True)
+                self.lifecycle.transition(stored.id, to, self.identity.issue_system("registry") if self.identity else "system:registry",
+                                           "definition loaded")
         return self.get(definition.id)
 
     def get(self, agent_id: str) -> AgentDefinition:

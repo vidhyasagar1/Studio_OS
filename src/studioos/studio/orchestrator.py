@@ -63,19 +63,21 @@ class StudioOrchestrator:
                                     settings=self.settings, fs=self.fs)
         self.tasks = TaskManager(conn, self.agents, audit=self.audit, approvals=self.approvals,
                                  events=self.events, identity=self.identity)
-        self.policy.tasks = self.tasks
+        self.policy.tasks = self.tasks.for_component("policy")
         self.access = ProjectAccess(conn, self.identity, audit=self.audit)
         self.policy.access = self.access
         self.tasks.access = self.access
         self.tasks.policy = self.policy
-        self.budget = BudgetManager(conn, self.tasks, self.approvals, audit=self.audit, identity=self.identity,
+        self.approvals.policy = self.policy
+        self.budget = BudgetManager(conn, self.tasks.for_component("budget"), self.approvals, audit=self.audit, identity=self.identity,
                                     default_currency=self.settings.default_currency, policy=self.policy)
         self.memory = MemoryManager(conn, audit=self.audit, agents=self.agents, identity=self.identity,
-                                    fs=self.fs, tasks=self.tasks)
+                                    fs=self.fs, tasks=self.tasks.for_component("memory"))
         self.workflow_registry = WorkflowRegistry()
-        self.workflows = WorkflowEngine(conn, self.tasks, self.workflow_registry,
+        self.workflows = WorkflowEngine(conn, self.tasks.for_component("workflow"), self.workflow_registry,
                                         audit=self.audit, events=self.events)
         self.events.subscribe("task.status_changed", self.workflows.on_task_changed)
+        self.workflows.policy = self.policy
         self.providers = ProviderRegistry()
         self.providers.register(DeterministicProvider())
         self.providers.register(ClaudeAssistedProvider())
@@ -84,31 +86,31 @@ class StudioOrchestrator:
             has_credentials=self.settings.anthropic_api_key is not None))
         self.providers.register(LocalModelProvider(self.settings.local_model_endpoint))
         self.executions = ExecutionAdapter(
-            conn, self.tasks, self.agents, self.providers, audit=self.audit,
+            conn, self.tasks.for_component("execution"), self.agents, self.providers, audit=self.audit,
             default_timeout=self.settings.execution_timeout_seconds,
             default_model=self.settings.default_model, mode_lookup=self.workflows.mode_for_task,
             identity=self.identity, approvals=self.approvals)
-        self.runtime = AgentRuntime(conn, self.tasks, self.agents, self.executions, self.identity,
-                                    audit=self.audit, policy=self.policy, memory=self.memory)
-        self.messaging = AgentMessaging(conn, self.agents, self.tasks, self.identity, audit=self.audit)
-        self.scheduler = Scheduler(self.tasks, conn=conn, agents=self.agents, approvals=self.approvals,
+        self.runtime = AgentRuntime(conn, self.tasks.for_component("runtime"), self.agents, self.executions, self.identity,
+                                    audit=self.audit, policy=self.policy, memory=self.memory.for_component("runtime"))
+        self.messaging = AgentMessaging(conn, self.agents, self.tasks.for_component("messaging"), self.identity, audit=self.audit)
+        self.scheduler = Scheduler(self.tasks.for_component("scheduler"), conn=conn, agents=self.agents, approvals=self.approvals,
                                    policy=self.policy, runtime=self.runtime, identity=self.identity,
                                    audit=self.audit, workflows=self.workflows)
-        self.director = StudioDirectorService(conn, self.tasks, self.workflows, self.workflow_registry, self.agents,
+        self.director = StudioDirectorService(conn, self.tasks.for_component("director"), self.workflows, self.workflow_registry, self.agents,
                                               self.approvals, self.identity, budget=self.budget,
                                               scheduler=self.scheduler, audit=self.audit)
-        self.unity = UnityRecords(conn, self.tasks, audit=self.audit, identity=self.identity, fs=self.fs,
+        self.unity = UnityRecords(conn, self.tasks.for_component("unity"), audit=self.audit, identity=self.identity, fs=self.fs,
                                   policy=self.policy)
-        self.projects = ProjectService(conn, self.tasks, self.identity, audit=self.audit)
-        self.unity_registry = UnityRegistry(conn, self.tasks, self.identity, self.fs, audit=self.audit,
+        self.projects = ProjectService(conn, self.tasks.for_component("projects"), self.identity, audit=self.audit)
+        self.unity_registry = UnityRegistry(conn, self.tasks.for_component("unity_registry"), self.identity, self.fs, audit=self.audit,
                                           policy=self.policy)
         self.unity_runner = UnityRunner(conn, self.unity_registry, self.identity, self.fs, self.settings,
-                                        audit=self.audit, policy=self.policy, tasks=self.tasks)
-        self.deliverables = DeliverableService(conn, self.tasks, self.identity, audit=self.audit, agents=self.agents)
+                                        audit=self.audit, policy=self.policy, tasks=self.tasks.for_component("unity_runner"))
+        self.deliverables = DeliverableService(conn, self.tasks.for_component("deliverables"), self.identity, audit=self.audit, agents=self.agents)
         self.quality = QualityService(conn, self.identity, audit=self.audit)
-        self.releases = ReleaseService(conn, self.tasks, self.identity, self.approvals, self.quality,
+        self.releases = ReleaseService(conn, self.tasks.for_component("release"), self.identity, self.approvals, self.quality,
                                        policy=self.policy, audit=self.audit)
-        self.recovery = RecoveryService(conn, self.tasks, self.identity, audit=self.audit)
+        self.recovery = RecoveryService(conn, self.tasks.for_component("recovery"), self.identity, audit=self.audit)
         self.scheduler.recovery = self.recovery
         self.executions.policy = self.policy
         self.memory.policy = self.policy
@@ -122,7 +124,7 @@ class StudioOrchestrator:
         self.insights = StudioInsights(self)
         for _name in ("memory", "deliverables", "quality", "releases", "recovery"):
             setattr(self.director, _name, getattr(self, _name))
-        self.reports = ReportManager(conn, self.tasks, self.budget, self.approvals, self.agents,
+        self.reports = ReportManager(conn, self.tasks.for_component("reports"), self.budget, self.approvals, self.agents,
                                      self.audit, self.workflows, self.executions, self.scheduler, self.memory)
 
     # ----------------------------------------------------------- construction

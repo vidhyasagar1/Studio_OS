@@ -21,6 +21,7 @@ class World:
 
     def __init__(self, o):
         self.o = o
+        self.infra = o.tasks.for_component("test")                # trusted in-process view (verified system principal)
         self.owner_a = o.people.operator                                          # creator of A -> project owner
         self.owner_b = person(o, "Bea Builder")
         self.a = o.projects.create_project("Project A", "d", self.owner_a)
@@ -38,13 +39,13 @@ class World:
         t = self.o.tasks.create_task(project.id, title, acceptance_criteria=["x"], assignee_agent_id=agent, actor=actor)
         self.o.tasks.submit(t.id, actor)
         self.o.tasks.refresh(project.id, actor)
-        return self.o.tasks.get_task(t.id)
+        return self.infra.get_task(t.id)
 
     def unchanged(self, task):
-        now = self.o.tasks.get_task(task.id)
+        now = self.infra.get_task(task.id)
         assert (now.title, now.status, now.priority, now.assignee_agent_id, now.result, now.archived_at) == \
                (task.title, task.status, task.priority, task.assignee_agent_id, task.result, task.archived_at)
-        assert self.o.tasks.comments(task.id) == [] and self.o.tasks.deliverables(task.id) == []
+        assert self.infra.comments(task.id) == [] and self.infra.deliverables(task.id) == []
 
 
 @pytest.fixture
@@ -103,7 +104,7 @@ def test_member_of_a_cannot_modify_a_task_of_b(w):
         with pytest.raises(DENIED):
             call()
     w.unchanged(w.tb)
-    assert [t.id for t in w.o.tasks.list_tasks(project_id=w.b.id)] == [w.tb.id, other.id]    # nothing created or removed
+    assert [t.id for t in w.infra.list_tasks(project_id=w.b.id)] == [w.tb.id, other.id]    # nothing created or removed
 
 
 def test_the_same_person_keeps_each_project_separate_but_works_in_both_when_a_member(w):

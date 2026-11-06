@@ -73,7 +73,7 @@ def test_non_members_are_denied_everywhere_by_default(orch, strict):
         "status": lambda: orch.tasks.set_project_status(strict.id, "on_hold", outsider),
         "memory": lambda: orch.memory.retrieve(project_id=strict.id, principal=outsider),
         "plan_instantiate": lambda: orch.director.instantiate(
-            orch.director.plan_objective(strict.id, "plan an rpg"), outsider),
+            orch.director.plan_objective(strict.id, "plan an rpg", principal=orch.identity.issue_system("test")), outsider),
     }
     for name, call in calls.items():
         with pytest.raises(PermissionDenied, match="not a member"):

@@ -52,6 +52,46 @@ MUTATING_CAPS = {"contribute", "operate", "execute"}
 
 
 @dataclass(frozen=True)
+class ActionSpec:
+    """A project-scoped action: the project capability it needs, the global permission a HUMAN must also hold, and whether the
+    decision is recorded even when allowed (sensitive actions)."""
+    capability: str
+    human_perm: Optional[Permission] = Permission.OPERATE
+    audit_allowed: bool = False
+    description: str = ""
+    agents: bool = True          # False: an AGENT principal is refused whatever the project mode (agents never do this)
+
+
+# The single table of project-scoped service actions. Default deny: a key that is not here is refused and audited.
+# Services call `PolicyManager.authorize(key, actor, project_id, ...)`; docs/GOVERNANCE.md and a test list every key.
+PROJECT_ACTIONS: dict[str, ActionSpec] = {
+    "task.read": ActionSpec("view", None, description="read a task, its history, comments, deliverables, readiness"),
+    "task.create": ActionSpec("contribute", description="create a task"),
+    "task.update": ActionSpec("contribute", description="edit task fields, priority, result"),
+    "task.submit": ActionSpec("contribute", description="submit a draft task"),
+    "task.comment": ActionSpec("contribute", description="add a comment"),
+    "task.deliverable": ActionSpec("contribute", description="attach a deliverable reference"),
+    "task.assign": ActionSpec("operate", description="assign or reassign a task"),
+    "task.transition": ActionSpec("operate", description="change task status (not a review outcome)"),
+    "task.dependency": ActionSpec("operate", description="add or remove a task dependency"),
+    "task.refresh": ActionSpec("operate", description="auto-block / promote tasks of a project"),
+    "task.archive": ActionSpec("operate", audit_allowed=True, description="archive a finished task", agents=False),
+    "task.delete": ActionSpec("operate", audit_allowed=True, description="delete a draft task (also needs an approval)", agents=False),
+    "task.review": ActionSpec("review", Permission.REVIEW_TASKS, True, "decide a review (completed / revision required)", agents=False),
+    "task.set_gate": ActionSpec("admin", Permission.CHANGE_GOVERNANCE, True, "change a task's approval requirement", agents=False),
+    "workflow.create": ActionSpec("operate", description="initialize a workflow run", agents=False),
+    "workflow.execute": ActionSpec("execute", description="start/pause/resume/cancel/recover a run, begin/fail/retry a stage", agents=False),
+    "workflow.mode": ActionSpec("execute", audit_allowed=True, description="change a run's execution mode", agents=False),
+    "memory.read": ActionSpec("view", None, description="read project memory"),
+    "memory.write": ActionSpec("contribute", description="create or edit project memory"),
+    "memory.review": ActionSpec("review", Permission.OPERATE, True, "accept an unverified memory entry as reviewed", agents=False),
+    "memory.verify": ActionSpec("review", Permission.VERIFY_MEMORY, True, "review/verify/supersede project memory, resolve conflicts", agents=False),
+    "approval.decide": ActionSpec("review", Permission.APPROVE_REQUESTS, True, "decide or revoke an approval tied to a project", agents=False),
+    "approval.request": ActionSpec("contribute", None, False, "request an approval for a project"),
+}
+
+
+@dataclass(frozen=True)
 class PolicyDecision:
     allowed: bool
     reason: str
@@ -134,6 +174,35 @@ class PolicyManager:
                 raise ApprovalRequired(f"policy denied {domain}.{action}: {d.reason}")
             raise PermissionDenied(f"policy denied {domain}.{action}: {d.reason}")
         return d
+
+    def authorize(self, key: str, actor: Any, project_id: int, *, task: Any = None, resource: str = "") -> Optional[Principal]:
+        """Central decision for a project-scoped service action (see PROJECT_ACTIONS). Default deny for unknown keys.
+        Uses the shared `ProjectAccess.authorize` engine, audits every denial (`policy.<key>`) and every allowed sensitive action.
+        Returns the verified principal (None for a plain-string actor in a legacy `open` project)."""
+        spec = PROJECT_ACTIONS.get(key)
+        who = actor if isinstance(actor, (str, Principal)) else "unknown"
+        if spec is None or self.access is None:
+            why = (f"no policy is configured for {key}: denied by default" if spec is None
+                   else "project access control is not configured")
+            self._record(key, who, project_id, resource, "denied", "default_deny", why)
+            raise PermissionDenied(f"policy denied {key}: {why}")
+        try:
+            verified = self.access.authorize(actor, project_id, spec.capability, task=task, human_perm=spec.human_perm)
+        except (PermissionDenied, AuthenticationError) as e:
+            self._record(key, who, project_id, resource, "denied", key, str(e))
+            raise
+        if verified is not None and verified.type is PrincipalType.AGENT and not spec.agents:
+            why = f"agents cannot perform {key}"
+            self._record(key, who, project_id, resource, "denied", key, why)
+            raise PermissionDenied(f"policy denied {key}: {why}")
+        if spec.audit_allowed:
+            self._record(key, who, project_id, resource, "success", key, "allowed")
+        return verified
+
+    def _record(self, key: str, who, project_id, resource: str, result: str, rule: str, reason: str) -> None:
+        if self.audit:
+            self.audit.log(who, f"policy.{key}", "policy", resource, category="security", project_id=project_id,
+                           result=result, details={"rule": rule, "reason": reason[:300]})
 
     # ----------------------------------------------------------------- helpers
     def _human(self, principal, permission: Permission) -> Principal:

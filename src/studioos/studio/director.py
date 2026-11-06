@@ -88,8 +88,8 @@ class StudioDirectorService:
 
     def plan_objective(self, project_id: int, objective: str, workflow_id: Optional[str] = None,
                        parameters: Optional[dict[str, Any]] = None, principal=None) -> ExecutionPlan:
-        if principal is not None and getattr(self, "policy", None) is not None:
-            self.policy.enforce("production", "view", principal=principal, project_id=project_id)
+        if getattr(self, "policy", None) is not None:       # None = anonymous: legacy open projects only
+            self.policy.authorize("task.read", principal, project_id, resource="director.plan")
         project = self.tasks.get_project(project_id)
         if not objective or not objective.strip() or len(objective) > 2000:
             raise ValidationFailed("an objective of 1-2000 characters is required")

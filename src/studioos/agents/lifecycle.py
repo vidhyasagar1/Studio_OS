@@ -32,6 +32,9 @@ def status_for(state: A) -> AgentStatus:
     return AgentStatus.ACTIVE if state in ACTIVE_STATES else AgentStatus.INACTIVE
 
 
+REGISTRY_PRINCIPAL = "system:registry"      # only the identity service can mint a principal with this id
+
+
 class LifecycleManager:
     def __init__(self, conn: sqlite3.Connection, audit=None, identity=None):
         self.conn, self.audit, self.identity = conn, audit, identity
@@ -57,28 +60,32 @@ class LifecycleManager:
             "SELECT * FROM agent_lifecycle_events WHERE agent_id=? ORDER BY id", (agent_id,))]
 
     # -------------------------------------------------------------- authority
-    def _authorize(self, frm: Optional[A], to: A, actor: Actor, trusted: bool) -> None:
-        if to in RESTRICTIVE or trusted:
-            return                                           # restricting is always allowed; trusted = internal code path
+    def _authorize(self, frm: Optional[A], to: A, actor: Actor) -> None:
+        if to in RESTRICTIVE:
+            return                                           # restricting is always allowed
         if self.identity is None:
+            if actor == REGISTRY_PRINCIPAL:                  # bare construction (no identity service): definition loading only
+                return
             raise ConfigurationError("LifecycleManager has no IdentityService; capability-restoring moves are disabled")
         p = self.identity.verify(actor)                      # a name string raises AuthenticationError here
         if p.type is PrincipalType.HUMAN:
             self.identity.require_human(p, Permission.OPERATE)
         elif p.type is PrincipalType.SYSTEM:
+            if p.id == REGISTRY_PRINCIPAL:
+                return                                       # the registry loading a definition (verified id, not a flag)
             if (frm, to) not in RUNTIME_MOVES:
                 raise PermissionDenied(f"system principals may only perform runtime moves, not {frm and frm.value} -> {to.value}")
         else:
             raise PermissionDenied("agents cannot change any agent's lifecycle state")
 
     # ------------------------------------------------------------- transition
-    def transition(self, agent_id: str, to: A, actor: Actor, reason: str = "", *, trusted: bool = False,
+    def transition(self, agent_id: str, to: A, actor: Actor, reason: str = "", *,
                    health: Optional[str] = None, error: Optional[str] = None) -> AgentRecord:
         to = A(to)
         frm = self.state(agent_id)
         if to not in TRANSITIONS[frm]:
             raise InvalidTransition(f"agent '{agent_id}': {frm.value} -> {to.value} is not allowed")
-        self._authorize(frm, to, actor, trusted)
+        self._authorize(frm, to, actor)
         from ..core.identity import actor_name
         with transaction(self.conn):
             sets, args = ["lifecycle_state=?", "status=?", "updated_at=?"], [to.value, status_for(to).value, utcnow_iso()]

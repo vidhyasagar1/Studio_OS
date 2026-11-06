@@ -56,7 +56,7 @@ def _browse(o, scope, project_id, agent_id, principal):
                                         include_expired=True, recent_first=False, limit=100, principal=principal)
             entries = [e for e in entries if e.scope.value == scope]
         else:
-            entries = o.memory.list(MemoryScope(scope), project_id=project_id, agent_id=agent_id)
+            entries = o.memory.list(MemoryScope(scope), project_id=project_id, agent_id=agent_id, principal=principal)
     except StudioOSError as e:                 # a denial or validation message is shown, never a crash
         st.error(md_escape(e, 500))
         return []
@@ -97,9 +97,9 @@ def _entry(o, scope, entries, project_id, agent_id, actor) -> None:
     with st.expander("Provenance (who wrote it, how it was verified)", expanded=True):
         st.code(json.dumps(e.provenance, indent=2, default=str)[:3000], language="json")
         st.caption(f"Legacy trust field (derived): {md_escape(e.trust)}. Authority comes from the verification status.")
-        table(o.memory.verification_history(e.id), "No verification changes yet.")
+        table(o.memory.verification_history(e.id, current_principal(o)), "No verification changes yet.")
     with st.expander("Version history"):
-        table([{"version": v.version, "by": v.updated_by, "note": v.note, "at": v.at} for v in o.memory.history(e.id)])
+        table([{"version": v.version, "by": v.updated_by, "note": v.note, "at": v.at} for v in o.memory.history(e.id, current_principal(o))])
     if not actor:
         return
     status = e.verification_status.value
@@ -131,7 +131,7 @@ def _entry(o, scope, entries, project_id, agent_id, actor) -> None:
 
 
 def _conflicts(o, project_id, actor) -> None:
-    report = o.memory.conflict_report(project_id)
+    report = o.memory.conflict_report(project_id, principal=current_principal(o))
     if not report:
         st.success("No open conflicts.")
         return

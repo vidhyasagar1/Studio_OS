@@ -23,7 +23,7 @@ class StudioInsights:
         """green / amber / red with the concrete reasons. Red = failed work, stalled or unhealthy Unity;
         amber = blocked/overdue/open decisions."""
         o = self.o
-        tasks = o.tasks.list_tasks(project_id=project_id)
+        tasks = o.tasks.for_component("insights").list_tasks(project_id=project_id)
         by: dict[str, int] = {}
         for t in tasks:
             by[t.status.value] = by.get(t.status.value, 0) + 1
@@ -41,7 +41,7 @@ class StudioInsights:
             amber.append(f"{by['blocked']} blocked task(s)")
         if overdue:
             amber.append(f"{overdue} overdue task(s)")
-        waiting = len(o.tasks.waiting_approval(project_id)) + len(o.deliverables.list(project_id, status="in_review"))
+        waiting = len(o.tasks.for_component("insights").waiting_approval(project_id)) + len(o.deliverables.list(project_id, status="in_review"))
         if waiting:
             amber.append(f"{waiting} decision(s) waiting for a human")
         status = "red" if red else "amber" if amber else "green"
@@ -54,7 +54,7 @@ class StudioInsights:
         o = self.o
         projects = self._visible(principal)
         health = {p.id: self.project_health(p.id) for p in projects}
-        all_tasks = [t for p in projects for t in o.tasks.list_tasks(project_id=p.id)]
+        all_tasks = [t for p in projects for t in o.tasks.for_component("insights").list_tasks(project_id=p.id)]
         approved = sum(p.approved_budget or 0 for p in projects)
         actual = 0.0
         reserved = 0.0
@@ -108,7 +108,7 @@ class StudioInsights:
         rows = []
         for a in o.agents.list():
             rec = o.agents.get_record(a.id)
-            open_tasks = [t for t in o.tasks.list_tasks(assignee=a.id)
+            open_tasks = [t for t in o.tasks.for_component("insights").list_tasks(assignee=a.id)
                           if t.status not in (TaskStatus.COMPLETED, TaskStatus.CANCELLED)]
             current = next((t for t in open_tasks if t.status == TaskStatus.IN_PROGRESS), None)
             last = o.conn.execute("SELECT id,status,provider,created_at FROM executions WHERE agent_id=? "
@@ -145,7 +145,7 @@ class StudioInsights:
     def project_agents(self, project_id: int) -> list[dict[str, Any]]:
         """Agents assigned to this project's open tasks (team view)."""
         counts: dict[str, int] = {}
-        for t in self.o.tasks.list_tasks(project_id=project_id):
+        for t in self.o.tasks.for_component("insights").list_tasks(project_id=project_id):
             if t.assignee_agent_id and t.status not in (TaskStatus.COMPLETED, TaskStatus.CANCELLED):
                 counts[t.assignee_agent_id] = counts.get(t.assignee_agent_id, 0) + 1
         return [{"agent": k, "open_tasks": v} for k, v in sorted(counts.items())]
@@ -153,7 +153,7 @@ class StudioInsights:
     def task_board(self, project_id: Optional[int] = None) -> dict[str, list]:
         cols = ["pending", "blocked", "ready", "assigned", "in_progress", "review", "revision_required", "completed", "failed"]
         board: dict[str, list] = {c: [] for c in cols}
-        for t in self.o.tasks.list_tasks(project_id=project_id):
+        for t in self.o.tasks.for_component("insights").list_tasks(project_id=project_id):
             if t.status.value in board:
                 board[t.status.value].append(t)
         return board

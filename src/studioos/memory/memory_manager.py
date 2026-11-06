@@ -24,8 +24,9 @@ import sqlite3
 from pathlib import Path
 from typing import Any, Optional
 
+from ..core.infrastructure import InfrastructureView
 from ..core.database import transaction, utcnow_iso
-from ..core.exceptions import (ConfigurationError, ConflictError, NotFoundError, PermissionDenied,
+from ..core.exceptions import (AuthenticationError, ConfigurationError, ConflictError, NotFoundError, PermissionDenied,
                                ProviderDisabled, ValidationFailed)
 from ..core.identity import Permission, Principal, PrincipalType
 from ..core.models import (MemoryConflict, MemoryEntry, MemoryScope, MemoryVersion, VerificationStatus as VS)
@@ -142,6 +143,8 @@ class MemoryManager:
         if len(content) > MAX_CONTENT:
             raise ValidationFailed("content too large")
         self._validate_target(scope, category, project_id, agent_id)
+        if scope == MemoryScope.PROJECT:
+            self._project_check("memory.write", principal, project_id)
         p, status = self._authorize(principal, scope, agent_id)
         tasks = self._check_related(related_tasks, scope, project_id)
         deliv = [d.strip() for d in (related_deliverables or []) if isinstance(d, str) and d.strip()][:50]
@@ -165,12 +168,13 @@ class MemoryManager:
             self._audit(p, "memory.created", eid, project_id, scope=scope.value, category=category, key=key,
                         trust=_TRUST[status], status=status.value)
             self._detect_conflicts(eid, p)
-        return self.get(eid)
+        return self._get(eid)
 
     def update(self, entry_id: int, content: str, *, principal: Principal, expected_version: int,
                source_ref: str = "", title: Optional[str] = None, tags: Optional[list[str]] = None,
                note: str = "") -> MemoryEntry:
-        cur = self.get(entry_id)
+        cur = self._get(entry_id)
+        self._project_check("memory.write", principal, cur.project_id, f"memory:{entry_id}")
         if len(content) > MAX_CONTENT:
             raise ValidationFailed("content too large")
         if cur.verification_status == VS.SUPERSEDED:
@@ -203,7 +207,7 @@ class MemoryManager:
                             to_trust=_TRUST[status], from_status=cur.verification_status.value, to_status=status.value,
                             from_principal=cur.provenance.get("principal"), to_principal=p.id)
             self._detect_conflicts(entry_id, p)
-        return self.get(entry_id)
+        return self._get(entry_id)
 
     # ------------------------------------------------------------ verification
     def _set_status(self, entry: MemoryEntry, to: VS, who: Principal, note: str, action: str) -> MemoryEntry:
@@ -220,14 +224,15 @@ class MemoryManager:
             self._audit(who, "memory.provenance_changed", entry.id, entry.project_id, from_trust=entry.trust,
                         to_trust=_TRUST[to], from_status=entry.verification_status.value, to_status=to.value,
                         from_principal=entry.provenance.get("principal"), to_principal=who.id)
-        return self.get(entry.id)
+        return self._get(entry.id)
 
     def review(self, entry_id: int, principal: Principal, note: str = "") -> MemoryEntry:
         """An operator accepts an agent-generated / unverified entry as reasonable (not yet authoritative)."""
         if self.identity is None:
             raise ConfigurationError("MemoryManager has no IdentityService")
         who = self.identity.require_human(principal, Permission.OPERATE)
-        cur = self.get(entry_id)
+        cur = self._get(entry_id)
+        self._project_check("memory.review", who, cur.project_id, f"memory:{entry_id}")
         if cur.verification_status not in (VS.UNVERIFIED, VS.AGENT_GENERATED):
             raise ValidationFailed(f"entry {entry_id} is already {cur.verification_status.value}")
         return self._set_status(cur, VS.HUMAN_REVIEWED, who, note, "memory.reviewed")
@@ -237,7 +242,8 @@ class MemoryManager:
         if self.identity is None:
             raise ConfigurationError("MemoryManager has no IdentityService")
         who = self.identity.require_human(principal, Permission.VERIFY_MEMORY)
-        cur = self.get(entry_id)
+        cur = self._get(entry_id)
+        self._project_check("memory.verify", who, cur.project_id, f"memory:{entry_id}")
         if cur.verification_status in (VS.HUMAN_VERIFIED, VS.SUPERSEDED):
             raise ValidationFailed(f"entry {entry_id} is already {cur.verification_status.value}")
         return self._set_status(cur, VS.HUMAN_VERIFIED, who, note, "memory.verified")
@@ -247,7 +253,8 @@ class MemoryManager:
         if self.identity is None:
             raise ConfigurationError("MemoryManager has no IdentityService")
         who = self.identity.require_human(principal, Permission.VERIFY_MEMORY)
-        old, new = self.get(old_id), self.get(new_id)
+        old, new = self._get(old_id), self._get(new_id)
+        self._project_check("memory.verify", who, old.project_id, f"memory:{old_id}")
         if old_id == new_id or (old.scope, old.project_id, old.agent_id) != (new.scope, new.project_id, new.agent_id):
             raise ValidationFailed("entries must be different and live in the same scope/project/agent")
         if VS.SUPERSEDED in (old.verification_status, new.verification_status):
@@ -263,7 +270,7 @@ class MemoryManager:
                 "WHERE entry_a=? AND entry_b=? AND status='open'",
                 (who.id, f"#{old_id} superseded by #{new_id}", utcnow_iso(), a, b))
             self._audit(who, "memory.superseded", old_id, old.project_id, superseded_by=new_id, note=note)
-        return self.get(old_id)
+        return self._get(old_id)
 
     def import_markdown_file(self, path: str | Path, scope: MemoryScope, category: str, key: str,
                              principal: Principal, project_id: Optional[int] = None) -> MemoryEntry:
@@ -283,12 +290,43 @@ class MemoryManager:
                            title=key, project_id=project_id)
 
     # ---------------------------------------------------------------- reading
-    def get(self, entry_id: int, *, project_id: Optional[int] = None) -> MemoryEntry:
-        """With project_id, entries of any other project are invisible (isolation for ID lookups)."""
+    # ------------------------------------------------ project-aware access (central policy; see governance/policy_manager.py)
+    READS = ("get", "list", "retrieve", "search", "history", "get_version", "verification_history", "conflicts",
+             "conflict_report")
+
+    def for_component(self, component: str) -> InfrastructureView:
+        """Explicit trusted-infrastructure view: reads use a verified SYSTEM principal named after the component."""
+        return InfrastructureView(self, component, self.READS, self.identity)
+
+    def _project_check(self, key: str, principal, project_id: Optional[int], resource: str = "memory") -> None:
+        policy = getattr(self, "policy", None)
+        if policy is not None and project_id is not None:
+            policy.authorize(key, principal, project_id, resource=resource)
+
+    def _can_read(self, principal, project_id: Optional[int], cache: dict) -> bool:
+        policy = getattr(self, "policy", None)
+        if project_id is None or policy is None or policy.access is None:
+            return True
+        if project_id not in cache:
+            try:
+                policy.authorize("memory.read", principal, project_id, resource="memory")
+                cache[project_id] = True
+            except (PermissionDenied, AuthenticationError):
+                cache[project_id] = False
+        return cache[project_id]
+
+    def _get(self, entry_id: int, *, project_id: Optional[int] = None) -> MemoryEntry:
+        """Unchecked accessor for the manager's own use. With project_id, entries of any other project are invisible."""
         r = self.conn.execute("SELECT * FROM memory_entries WHERE id=?", (entry_id,)).fetchone()
         if r is None or (project_id is not None and r["project_id"] != project_id):
             raise NotFoundError(f"memory entry {entry_id} not found")
         return _entry(r)
+
+    def get(self, entry_id: int, *, project_id: Optional[int] = None, principal=None) -> MemoryEntry:
+        """`principal=None` is an anonymous caller: project memory of members-only projects is refused."""
+        entry = self._get(entry_id, project_id=project_id)
+        self._project_check("memory.read", principal, entry.project_id, f"memory:{entry_id}")
+        return entry
 
     def find(self, scope: MemoryScope, category: str, key: str, project_id: Optional[int] = None,
              agent_id: Optional[str] = None) -> Optional[MemoryEntry]:
@@ -299,7 +337,8 @@ class MemoryManager:
         return _entry(r) if r else None
 
     def list(self, scope: Optional[MemoryScope] = None, category: Optional[str] = None,
-             project_id: Optional[int] = None, agent_id: Optional[str] = None) -> list[MemoryEntry]:
+             project_id: Optional[int] = None, agent_id: Optional[str] = None, principal=None) -> list[MemoryEntry]:
+        self._project_check("memory.read", principal, project_id)
         clauses, args = [], []
         if scope:
             clauses.append("scope=?")
@@ -314,7 +353,9 @@ class MemoryManager:
             clauses.append("agent_id=?")
             args.append(agent_id)
         where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
-        return [_entry(r) for r in self.conn.execute(f"SELECT * FROM memory_entries{where} ORDER BY id", args)]
+        cache: dict = {}
+        return [e for e in (_entry(r) for r in self.conn.execute(f"SELECT * FROM memory_entries{where} ORDER BY id", args))
+                if self._can_read(principal, e.project_id, cache)]
 
     def retrieve(self, *, project_id: Optional[int] = None, agent_id: Optional[str] = None,
                  scope: Optional[MemoryScope] = None, category: Optional[str] = None, keyword: Optional[str] = None,
@@ -325,9 +366,12 @@ class MemoryManager:
         """The single retrieval path. Pass the caller's verified `principal` (dashboard, services acting for a person) to
         enforce project membership; in-process infrastructure (runtime context building) may omit it. Visibility = studio (optional) + the given project and/or agent ONLY, so one
         project's private memory is never returned for another. With a keyword, results are ranked by FTS5 bm25."""
-        if principal is not None and project_id is not None and getattr(self, "policy", None) is not None:
-            self.policy.enforce("data", "read_memory", principal=principal, project_id=project_id,
-                                attrs={"scope": "project", "memory_project_id": project_id})
+        if project_id is not None and getattr(self, "policy", None) is not None:
+            if principal is None:
+                self._project_check("memory.read", None, project_id)          # anonymous: legacy open projects only
+            else:
+                self.policy.enforce("data", "read_memory", principal=principal, project_id=project_id,
+                                    attrs={"scope": "project", "memory_project_id": project_id})
         visible, args = [], []
         if include_studio:
             visible.append("m.scope='studio'")
@@ -382,11 +426,12 @@ class MemoryManager:
         return [_entry(r) for r in rows]
 
     def search(self, text: str, project_id: Optional[int] = None, agent_id: Optional[str] = None,
-               include_studio: bool = True, unverified_only: bool = False) -> list[MemoryEntry]:
+               include_studio: bool = True, unverified_only: bool = False, principal=None) -> list[MemoryEntry]:
         """Keyword search (FTS5). `unverified_only` = nothing a human has reviewed yet."""
         return self.retrieve(project_id=project_id, agent_id=agent_id, keyword=text, include_studio=include_studio,
                              statuses=[VS.UNVERIFIED, VS.AGENT_GENERATED] if unverified_only else None,
-                             include_superseded=True, include_expired=True, recent_first=False, limit=200)
+                             include_superseded=True, include_expired=True, recent_first=False, limit=200,
+                             principal=principal)
 
     def semantic_search(self, text: str, **kw) -> list[MemoryEntry]:
         """Interface only: needs an EmbeddingProvider. Raises ProviderDisabled while none is configured."""
@@ -400,8 +445,8 @@ class MemoryManager:
             q, a = q + " AND (project_id=? OR scope='studio')", [*a, project_id]
         return [_entry(r) for r in self.conn.execute(q + " ORDER BY review_after", a)]
 
-    def history(self, entry_id: int) -> list[MemoryVersion]:
-        self.get(entry_id)
+    def history(self, entry_id: int, principal=None) -> list[MemoryVersion]:
+        self.get(entry_id, principal=principal)
         out = []
         for r in self.conn.execute("SELECT * FROM memory_versions WHERE entry_id=? ORDER BY version", (entry_id,)):
             d = dict(r)
@@ -409,14 +454,14 @@ class MemoryManager:
             out.append(MemoryVersion(**d))
         return out
 
-    def get_version(self, entry_id: int, version: int) -> MemoryVersion:
-        for v in self.history(entry_id):
+    def get_version(self, entry_id: int, version: int, principal=None) -> MemoryVersion:
+        for v in self.history(entry_id, principal):
             if v.version == version:
                 return v
         raise NotFoundError(f"entry {entry_id} has no version {version}")
 
-    def verification_history(self, entry_id: int) -> list[dict]:
-        self.get(entry_id)
+    def verification_history(self, entry_id: int, principal=None) -> list[dict]:
+        self.get(entry_id, principal=principal)
         return [dict(r) for r in self.conn.execute(
             "SELECT from_status, to_status, actor, note, at FROM memory_verification_events WHERE entry_id=? ORDER BY id",
             (entry_id,))]
@@ -432,7 +477,7 @@ class MemoryManager:
         return [g for g in groups.values() if len(g) > 1 and len({x.content for x in g}) > 1]
 
     def _detect_conflicts(self, entry_id: int, actor) -> None:
-        e = self.get(entry_id)
+        e = self._get(entry_id)
         if not e.title.strip() or e.verification_status == VS.SUPERSEDED:
             return
         rows = self.conn.execute(
@@ -451,21 +496,25 @@ class MemoryManager:
             if cur.rowcount:
                 self._audit(actor, "memory.conflict_detected", cur.lastrowid, e.project_id, entries=[a, b])
 
-    def conflicts(self, project_id: Optional[int] = None, status: Optional[str] = "open") -> list[MemoryConflict]:
+    def conflicts(self, project_id: Optional[int] = None, status: Optional[str] = "open",
+                  principal=None) -> list[MemoryConflict]:
+        self._project_check("memory.read", principal, project_id)
         q, a = "SELECT * FROM memory_conflicts WHERE 1=1", []
         if project_id is not None:
             q, a = q + " AND (project_id=? OR project_id IS NULL)", [*a, project_id]
         if status:
             q, a = q + " AND status=?", [*a, status]
-        return [MemoryConflict(**dict(r)) for r in self.conn.execute(q + " ORDER BY id", a)]
+        cache: dict = {}
+        return [c for c in (MemoryConflict(**dict(r)) for r in self.conn.execute(q + " ORDER BY id", a))
+                if self._can_read(principal, c.project_id, cache)]
 
-    def conflict_report(self, project_id: Optional[int] = None, status: Optional[str] = "open") -> list[dict]:
+    def conflict_report(self, project_id: Optional[int] = None, status: Optional[str] = "open", principal=None) -> list[dict]:
         """Structured report for human review: both versions side by side with their trust and a recommendation."""
         out = []
-        for c in self.conflicts(project_id, status):
+        for c in self.conflicts(project_id, status, principal):
             sides = []
             for eid in (c.entry_a, c.entry_b):
-                e = self.get(eid)
+                e = self._get(eid)
                 sides.append({"id": e.id, "category": e.category, "key": e.key, "title": e.title, "version": e.version,
                               "verification_status": e.verification_status.value, "trust": e.trust,
                               "author": e.provenance.get("principal"), "updated_at": e.updated_at,
@@ -489,6 +538,7 @@ class MemoryManager:
         if row is None:
             raise NotFoundError(f"conflict {conflict_id} not found")
         c = MemoryConflict(**dict(row))
+        self._project_check("memory.verify", who, c.project_id, f"conflict:{conflict_id}")
         if c.status != "open":
             raise ValidationFailed(f"conflict {conflict_id} is already {c.status}")
         if keep_entry_id not in (c.entry_a, c.entry_b):
@@ -502,6 +552,9 @@ class MemoryManager:
 
     def dismiss_conflict(self, conflict_id: int, principal: Principal, note: str) -> MemoryConflict:
         who = self.identity.require_human(principal, Permission.VERIFY_MEMORY)
+        row = self.conn.execute("SELECT project_id FROM memory_conflicts WHERE id=?", (conflict_id,)).fetchone()
+        if row is not None:
+            self._project_check("memory.verify", who, row[0], f"conflict:{conflict_id}")
         if not note.strip():
             raise ValidationFailed("a reason is required to dismiss a conflict")
         with transaction(self.conn):

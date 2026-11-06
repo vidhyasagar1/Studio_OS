@@ -275,7 +275,7 @@ def test_project_level_execution_authorization_follows_membership(orch, sandbox)
     orch.settings.unity_editor_path = Path(sys.executable)
     task = orch.tasks.create_task(strict.id, "Build", acceptance_criteria=["x"], actor=orch.people.operator)
     r = Fake3(orch.conn, orch.unity_registry, orch.identity, orch.fs, orch.settings, audit=orch.audit,
-              policy=orch.policy, tasks=orch.tasks)
+              policy=orch.policy, tasks=orch.tasks.for_component("unity_runner"))
     with pytest.raises(PermissionDenied, match="not a member"):
         r.run_build(strict.id, orch.people.approver, task_id=task.id)                    # global operate, no membership
     orch.access.add_member(strict.id, "Alice Approver", "reviewer", orch.people.operator)
@@ -322,6 +322,7 @@ def test_activation_is_refused_even_with_every_approval_and_config_and_consumes_
     from pydantic import SecretStr
     p = orch.projects.create_project("Full house", "", orch.people.operator)
     out = orch.provider_activation.request_activation("external_api", p.id, orch.people.operator, "Need drafts")
+    orch.access.add_member(p.id, orch.people.owner.id, "reviewer", orch.people.operator)  # approvals tied to a members-only project need project review rights
     for aid in out.values():
         orch.approvals.decide(aid, True, orch.people.owner, "ok")
     orch.access.add_member(p.id, "Alice Approver", "reviewer", orch.people.operator)      # budget approval = review

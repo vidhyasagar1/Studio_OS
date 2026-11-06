@@ -115,10 +115,10 @@ class Scheduler:
 
     def preview(self, project_id: int, limit: int = 50, principal=None) -> list[dict[str, Any]]:
         """Read-only twin of plan(): the same eligibility evaluation WITHOUT recording scheduler decisions.
-        With a `principal`, project membership (production.view) is enforced; without one the caller is trusted
-        in-process infrastructure (the dashboard always passes the signed-in operator)."""
-        if principal is not None and self.policy is not None:
-            self.policy.enforce("production", "view", principal=principal, project_id=project_id)
+        Project membership is always enforced: a verified `principal` is checked, no principal is an anonymous caller (legacy
+        open projects only); trusted components pass a system principal."""
+        if self.policy is not None:                       # None = anonymous: legacy open projects only
+            self.policy.authorize("task.read", principal, project_id, resource="scheduler.preview")
         self.tasks.get_project(project_id)
         cands = [t for st in EXECUTABLE for t in self.tasks.list_tasks(project_id=project_id, status=st)]
         cands.sort(key=lambda t: (PRIORITY_RANK[t.priority], t.due_date is None, t.due_date or "", t.id))

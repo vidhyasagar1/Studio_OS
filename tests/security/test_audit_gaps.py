@@ -51,7 +51,8 @@ def test_scheduler_run_and_director_instantiate_need_project_roles(orch, strict)
     outsider = person(orch, "Olive Outsider")
     viewer = person(orch, "Vic Viewer")
     orch.access.add_member(strict.id, "Vic Viewer", "viewer", orch.people.operator)
-    plan = orch.director.plan_objective(strict.id, "studio pipeline", "RPG_STUDIO_PIPELINE")
+    plan = orch.director.plan_objective(strict.id, "studio pipeline", "RPG_STUDIO_PIPELINE",
+                                        principal=orch.identity.issue_system("test"))
     for who in (outsider, viewer):
         with pytest.raises(DENIED):
             orch.director.instantiate(plan, who, "manual_execution")
@@ -75,7 +76,7 @@ def test_autonomous_tick_is_not_available_outside_bounded_local(orch, strict):
 def test_scheduler_never_reruns_a_failed_or_interrupted_task_by_itself(orch, strict):
     t = running_task(orch, strict.id)
     ex = orch.executions.schedule(t.id, "deterministic", orch.people.operator)       # interrupted, outcome unknown
-    items = {i["task_id"]: i for i in orch.scheduler.preview(strict.id)}
+    items = {i["task_id"]: i for i in orch.scheduler.preview(strict.id, principal=orch.identity.issue_system("test"))}
     assert t.id not in items or not items[t.id]["eligible"]
     before = orch.executions.get(ex.id).status.value
     orch.recovery.stalled_tasks(strict.id, minutes=0)                                 # detection only, never acts
@@ -106,7 +107,7 @@ def test_retry_limit_is_enforced_and_confirmation_never_defaults(orch, strict):
     orch.recovery.record_failure(t.id, "timed out", False)
     with pytest.raises(ValidationFailed):
         orch.recovery.resume(t.id, orch.people.operator, "just retry")                 # non-idempotent, unconfirmed
-    assert orch.tasks.get_task(t.id).status is S.FAILED
+    assert orch.tasks.for_component("test").get_task(t.id).status is S.FAILED
     for i in range(3):
         orch.recovery.resume(t.id, orch.people.operator, f"verified {i}", confirm_not_executed=True)
         orch.tasks.refresh(strict.id, orch.people.operator)

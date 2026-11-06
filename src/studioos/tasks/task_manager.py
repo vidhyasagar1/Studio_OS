@@ -6,6 +6,7 @@ import sqlite3
 from typing import Any, Optional
 
 from ..core.database import like_pattern, transaction, utcnow_iso
+from ..core.infrastructure import InfrastructureView
 from ..core.exceptions import (ApprovalRequired, ConfigurationError, InvalidTransition,
                                NotFoundError, PermissionDenied, ValidationFailed)
 from ..core.identity import Actor, Permission, Principal, PrincipalType, actor_name
@@ -105,34 +106,17 @@ class TaskManager:
                            project_id=project_id, result="denied", details={"reason": why})
         raise PermissionDenied(why)
 
-    def _authorize(self, project_id: int, actor, cap: str, task: Optional[Task] = None,
-                   human_perm: Optional[Permission] = Permission.OPERATE) -> Optional[Principal]:
-        """Authorization at the service boundary, independent of any dashboard filtering.
-        * A Principal is always verified (forged/expired/revoked ones are refused).
-        * An AGENT principal may only touch tasks assigned to itself, in every project mode.
-        * Members-only projects need a verified principal, the global permission (humans) and the project role capability.
-        * Legacy `open` projects keep global-permission-only behaviour; plain-string actors are still accepted there
-          (documented gap in GOVERNANCE.md)."""
-        verified = None
-        if isinstance(actor, Principal):
-            verified = self._identity().verify(actor)
-        if verified is not None and verified.type is PrincipalType.AGENT and task is not None:
-            if task.assignee_agent_id != verified.id.split(":", 1)[-1]:
-                self._deny(actor, project_id, f"agent '{verified.id}' is not assigned to task {task.id}")
-        if self.access is None or self.access.access_mode(project_id) == "open":
-            return verified
-        if verified is None:
-            self._deny(actor, project_id, f"project {project_id} is members-only: a verified principal is required")
-        if verified.type is PrincipalType.HUMAN and human_perm is not None:
-            self._identity().require_human(verified, human_perm)
-        self.access.require(verified, project_id, cap)
-        return verified
+    def _authorize(self, project_id: int, actor, action: str, task: Optional[Task] = None) -> Optional[Principal]:
+        """Authorization at the service boundary through the central policy table (`PolicyManager.authorize`, action keys in
+        `PROJECT_ACTIONS`). Without a policy engine (bare unit-test construction) only the principal is verified."""
+        if self.policy is not None:
+            return self.policy.authorize(action, actor, project_id, task=task, resource=str(task.id) if task else "")
+        return self._identity().verify(actor) if isinstance(actor, Principal) else None
 
     def _visible(self, principal, project_id: int, task: Optional[Task] = None) -> None:
-        """Read check used by every read that is given a principal. Reads without a principal are trusted in-process
-        infrastructure (runtime context, scheduler, workflows) and are NOT membership-checked."""
-        if principal is not None:
-            self._authorize(project_id, principal, "view", task, human_perm=None)
+        """Read check used by every public read. `principal=None` is an anonymous caller (legacy `open` projects only);
+        trusted in-process components pass a verified SYSTEM principal via `for_component()`."""
+        self._authorize(project_id, principal, "task.read", task)
 
     # ---------------------------------------------------------------- tasks
     def create_task(self, project_id: int, title: str, description: str = "",
@@ -142,7 +126,7 @@ class TaskManager:
                     approval_category: Optional[ActionCategory] = None,
                     assignee_agent_id: Optional[str] = None, actor: Actor = "human") -> Task:
         self.get_project(project_id)
-        self._authorize(project_id, actor, "contribute")
+        self._authorize(project_id, actor, "task.create")
         validate_text_fields(title, description)
         criteria = clean_list(acceptance_criteria, "acceptance criteria")
         delivs = clean_list(deliverables, "deliverables")
@@ -162,22 +146,26 @@ class TaskManager:
                 "INSERT INTO task_history (task_id,from_status,to_status,actor,note,at) VALUES (?,?,?,?,?,?)",
                 (cur.lastrowid, None, TaskStatus.DRAFT.value, actor_name(actor), "created", now))
             self._audit(actor, "task.created", cur.lastrowid, title=title.strip(), project_id=project_id)
-        return self.get_task(cur.lastrowid)
+        return self._get_task(cur.lastrowid)
 
-    def get_task(self, task_id: int, principal=None) -> Task:
+    def _get_task(self, task_id: int) -> Task:
+        """Unchecked accessor for TaskManager's own use (callers authorize explicitly)."""
         r = self.conn.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
         if r is None:
             raise NotFoundError(f"task {task_id} not found")
-        task = _task(r)
+        return _task(r)
+
+    def get_task(self, task_id: int, principal=None) -> Task:
+        """Read a task. `principal=None` is an anonymous caller: allowed only for legacy `open` projects and refused for
+        members-only projects. Trusted in-process components use `for_component(name)` (a verified system principal)."""
+        task = self._get_task(task_id)
         self._visible(principal, task.project_id, task)
         return task
 
-    def list_tasks(self, project_id: Optional[int] = None, status: Optional[TaskStatus] = None,
+    def _list_tasks(self, project_id: Optional[int] = None, status: Optional[TaskStatus] = None,
                    assignee: Optional[str] = None, priority: Optional[TaskPriority] = None,
                    text: Optional[str] = None, overdue_before: Optional[str] = None,
-                   include_archived: bool = False, principal=None) -> list[Task]:
-        if principal is not None and project_id is not None:
-            self._visible(principal, project_id)
+                   include_archived: bool = False) -> list[Task]:
         clauses, args = [], []
         if not include_archived:
             clauses.append("archived_at IS NULL")
@@ -195,28 +183,45 @@ class TaskManager:
             args.append(overdue_before)
         where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
         rows = self.conn.execute(f"SELECT * FROM tasks{where} ORDER BY id", args).fetchall()
-        tasks = [_task(r) for r in rows]
-        if principal is None:
-            return tasks
-        who = self._identity().verify(principal)
+        return [_task(r) for r in rows]
+
+    def list_tasks(self, project_id: Optional[int] = None, status: Optional[TaskStatus] = None,
+                   assignee: Optional[str] = None, priority: Optional[TaskPriority] = None,
+                   text: Optional[str] = None, overdue_before: Optional[str] = None,
+                   include_archived: bool = False, principal=None) -> list[Task]:
+        """List tasks the caller may view. An anonymous caller (None) sees only legacy `open` projects; naming a members-only
+        project without a principal is refused. Agents see only their own tasks."""
+        if project_id is not None:
+            self._visible(principal, project_id)
+        tasks = self._list_tasks(project_id, status, assignee, priority, text, overdue_before, include_archived)
+        who = self._identity().verify(principal) if principal is not None else None
         ok: dict[int, bool] = {}
         out = []
         for tk in tasks:
             if tk.project_id not in ok:
-                ok[tk.project_id] = self.access is None or self.access.check(who, tk.project_id, "view") is None
+                ok[tk.project_id] = self.access is None or (
+                    self.access.access_mode(tk.project_id) == "open" if who is None
+                    else self.access.check(who, tk.project_id, "view") is None)
             if not ok[tk.project_id]:
                 continue
-            if who.type is PrincipalType.AGENT and tk.assignee_agent_id != who.id.split(":", 1)[-1]:
+            if who is not None and who.type is PrincipalType.AGENT and tk.assignee_agent_id != who.id.split(":", 1)[-1]:
                 continue                                  # an agent sees only its own tasks
             out.append(tk)
         return out
+
+    READS = ("get_task", "list_tasks", "search", "history", "comments", "deliverables", "readiness",
+             "dependency_graph", "waiting_approval")
+
+    def for_component(self, component: str) -> InfrastructureView:
+        """Explicit, narrowly named trusted-infrastructure view of this manager (reads use a verified system principal)."""
+        return InfrastructureView(self, component, self.READS, self._identity())
 
     def search(self, text: str, **filters: Any) -> list[Task]:
         return self.list_tasks(text=text, **filters)
 
     def update_task(self, task_id: int, actor: Actor = "human", **fields: Any) -> Task:
-        task = self.get_task(task_id)
-        self._authorize(task.project_id, actor, "contribute", task)
+        task = self._get_task(task_id)
+        self._authorize(task.project_id, actor, "task.update", task)
         if task.archived_at:
             raise ValidationFailed(f"task {task_id} is archived and read-only")
         if task.status in TERMINAL_STATUSES:
@@ -242,12 +247,12 @@ class TaskManager:
             self.conn.execute(
                 f"UPDATE tasks SET {', '.join(f'{k}=?' for k in sets)} WHERE id=?", [*sets.values(), task_id])
             self._audit(actor, "task.updated", task_id, fields=sorted(fields))
-        return self.get_task(task_id)
+        return self._get_task(task_id)
 
     def delete_task(self, task_id: int, actor: Actor = "human", approval_id: Optional[int] = None) -> None:
         """Destructive: DRAFT tasks only, and only with an approved DESTRUCTIVE_OP approval."""
-        task = self.get_task(task_id)
-        self._authorize(task.project_id, actor, "operate", task)
+        task = self._get_task(task_id)
+        self._authorize(task.project_id, actor, "task.delete", task)
         if task.status != TaskStatus.DRAFT:
             raise ValidationFailed("only draft tasks can be deleted; cancel others instead")
         if self.approvals is None:
@@ -262,15 +267,15 @@ class TaskManager:
             self._audit(actor, "task.deleted", task_id, title=task.title, approval_id=approval_id)
 
     def set_result(self, task_id: int, result: str, actor: Actor = "human") -> Task:
-        task = self.get_task(task_id)
-        self._authorize(task.project_id, actor, "contribute", task)
+        task = self._get_task(task_id)
+        self._authorize(task.project_id, actor, "task.update", task)
         if len(result) > 100_000:
             raise ValidationFailed("result too long")
         with transaction(self.conn):
             self.conn.execute("UPDATE tasks SET result=?, updated_at=? WHERE id=?",
                               (result, utcnow_iso(), task_id))
             self._audit(actor, "task.result_recorded", task_id, length=len(result))
-        return self.get_task(task_id)
+        return self._get_task(task_id)
 
     # ----------------------------------------------------------- assignment
     def _require_active_agent(self, agent_id: str) -> None:
@@ -279,8 +284,8 @@ class TaskManager:
             raise ValidationFailed(f"agent '{agent_id}' is not active")
 
     def assign(self, task_id: int, agent_id: str, actor: Actor = "human") -> Task:
-        task = self.get_task(task_id)
-        self._authorize(task.project_id, actor, "operate", task)
+        task = self._get_task(task_id)
+        self._authorize(task.project_id, actor, "task.assign", task)
         if task.status in (TaskStatus.IN_PROGRESS, TaskStatus.REVIEW, TaskStatus.COMPLETED,
                            TaskStatus.CANCELLED):
             raise ValidationFailed(f"cannot reassign a task that is {task.status.value}")
@@ -291,12 +296,12 @@ class TaskManager:
             self._audit(actor, "task.assigned", task_id, agent=agent_id)
             if task.status == TaskStatus.READY:
                 self.transition(task_id, TaskStatus.ASSIGNED, actor, f"assigned to {agent_id}")
-        return self.get_task(task_id)
+        return self._get_task(task_id)
 
     # ---------------------------------------------------------- transitions
     def submit(self, task_id: int, actor: Actor = "human") -> Task:
-        t = self.get_task(task_id)
-        self._authorize(t.project_id, actor, "contribute", t)
+        t = self._get_task(task_id)
+        self._authorize(t.project_id, actor, "task.submit", t)
         validate_for_submission(t.title, t.acceptance_criteria)
         return self.transition(task_id, TaskStatus.PENDING, actor, "submitted")
 
@@ -312,12 +317,12 @@ class TaskManager:
         * starting a gated task consumes a valid, unrevoked approval of the task's category
         """
         new = TaskStatus(new)
-        task = self.get_task(task_id)
+        task = self._get_task(task_id)
         review_outcome = task.status == TaskStatus.REVIEW and new in (TaskStatus.COMPLETED, TaskStatus.REVISION_REQUIRED)
         if review_outcome:
-            self._authorize(task.project_id, actor, "review", task, human_perm=Permission.REVIEW_TASKS)
+            self._authorize(task.project_id, actor, "task.review", task)
         else:
-            self._authorize(task.project_id, actor, "operate", task)
+            self._authorize(task.project_id, actor, "task.transition", task)
         if task.archived_at:
             raise InvalidTransition(f"task {task_id} is archived and read-only")
         if not can_transition(task.status, new):
@@ -343,7 +348,7 @@ class TaskManager:
                     else:
                         gate_id = self.approvals.consume(approval_id, task.approval_category).id
             self._set_status(task, new, actor, note, gate_id)
-        return self.get_task(task_id)
+        return self._get_task(task_id)
 
     def _set_status(self, task: Task, new: TaskStatus, actor: Actor, note: str,
                     gate_approval_id: Optional[int] = None) -> None:
@@ -372,8 +377,8 @@ class TaskManager:
         who = self._identity().require_human(principal, Permission.CHANGE_GOVERNANCE)
         if not reason or not reason.strip():
             raise ValidationFailed("a reason is required to change an approval requirement")
-        task = self.get_task(task_id)
-        self._authorize(task.project_id, who, "admin", task, human_perm=Permission.CHANGE_GOVERNANCE)
+        task = self._get_task(task_id)
+        self._authorize(task.project_id, who, "task.set_gate", task)
         if task.status not in _CHANGEABLE_GATE_STATES:
             raise ValidationFailed(f"approval requirement can only change before work starts "
                                    f"(task is {task.status.value})")
@@ -390,17 +395,21 @@ class TaskManager:
                         from_category=task.approval_category.value if task.approval_category else None,
                         to_category=new.value if new else None, reason=reason.strip(),
                         weakened=new is None)
-        return self.get_task(task_id)
+        return self._get_task(task_id)
 
-    def history(self, task_id: int, principal=None) -> list[TaskHistoryEntry]:
-        self.get_task(task_id, principal)
+    def _history(self, task_id: int) -> list[TaskHistoryEntry]:
+        self._get_task(task_id)
         return [TaskHistoryEntry(**dict(r)) for r in self.conn.execute(
             "SELECT * FROM task_history WHERE task_id=? ORDER BY id", (task_id,))]
 
+    def history(self, task_id: int, principal=None) -> list[TaskHistoryEntry]:
+        self.get_task(task_id, principal)
+        return self._history(task_id)
+
     # ---------------------------------------------------------- dependencies
     def add_dependency(self, task_id: int, depends_on_id: int, actor: Actor = "human") -> None:
-        task = self.get_task(task_id)
-        self._authorize(task.project_id, actor, "operate", task)
+        task = self._get_task(task_id)
+        self._authorize(task.project_id, actor, "task.dependency", task)
         other = self._project_of(depends_on_id)
         if other is None:
             raise NotFoundError(f"task {depends_on_id} not found")
@@ -416,8 +425,8 @@ class TaskManager:
         self._audit(actor, "task.dependency_added", task_id, depends_on=depends_on_id)
 
     def remove_dependency(self, task_id: int, depends_on_id: int, actor: Actor = "human") -> None:
-        task = self.get_task(task_id)
-        self._authorize(task.project_id, actor, "operate", task)
+        task = self._get_task(task_id)
+        self._authorize(task.project_id, actor, "task.dependency", task)
         self.deps.remove(task_id, depends_on_id)
         self._audit(actor, "task.dependency_removed", task_id, depends_on=depends_on_id)
 
@@ -426,22 +435,22 @@ class TaskManager:
         Without an actor the system principal `workflow` is used (trusted infrastructure)."""
         if actor is None:
             actor = self._identity().issue_system("workflow")
-        self._authorize(project_id, actor, "operate", human_perm=Permission.OPERATE)
+        self._authorize(project_id, actor, "task.refresh")
         promoted: list[Task] = []
-        for t in self.list_tasks(project_id=project_id, status=TaskStatus.PENDING):
+        for t in self._list_tasks(project_id=project_id, status=TaskStatus.PENDING):
             bad = self.deps.failed_or_cancelled(t.id)
             if bad:
                 self.transition(t.id, TaskStatus.BLOCKED, actor, f"auto-blocked: dependency {bad} failed/cancelled")
-        for t in self.list_tasks(project_id=project_id, status=TaskStatus.BLOCKED):
-            last = self.history(t.id)[-1]
+        for t in self._list_tasks(project_id=project_id, status=TaskStatus.BLOCKED):
+            last = self._history(t.id)[-1]
             if last.note.startswith("auto-blocked") and not self.deps.failed_or_cancelled(t.id):
                 self.transition(t.id, TaskStatus.PENDING, actor, "auto-unblocked: dependencies recovered")
-        for t in self.list_tasks(project_id=project_id, status=TaskStatus.PENDING):
+        for t in self._list_tasks(project_id=project_id, status=TaskStatus.PENDING):
             if not self.deps.unmet(t.id):
                 self.transition(t.id, TaskStatus.READY, actor, "dependencies satisfied")
                 if t.assignee_agent_id:
                     self.transition(t.id, TaskStatus.ASSIGNED, actor, "auto-assigned (agent preset)")
-                promoted.append(self.get_task(t.id))
+                promoted.append(self._get_task(t.id))
         return promoted
 
     # ------------------------------------------------------- comments / deliverables
@@ -453,7 +462,7 @@ class TaskManager:
         return "agent" if name.startswith("agent") else "system" if name.startswith("system") else "user"
 
     def _editable(self, task_id: int) -> Task:
-        task = self.get_task(task_id)
+        task = self._get_task(task_id)
         if task.archived_at:
             raise ValidationFailed(f"task {task_id} is archived and read-only")
         return task
@@ -461,7 +470,7 @@ class TaskManager:
     def add_comment(self, task_id: int, body: str, actor: Actor) -> TaskComment:
         """Comments are append-only. A plain-string author is an unverified label (marked in the audit log)."""
         task = self._editable(task_id)
-        self._authorize(task.project_id, actor, "contribute", task)
+        self._authorize(task.project_id, actor, "task.comment", task)
         if not body or not body.strip() or len(body) > 5000:
             raise ValidationFailed("a comment needs 1-5000 characters")
         with transaction(self.conn):
@@ -469,12 +478,16 @@ class TaskManager:
                 "INSERT INTO task_comments (task_id,author,author_type,body,created_at) VALUES (?,?,?,?,?)",
                 (task_id, actor_name(actor), self._author_type(actor), body.strip(), utcnow_iso()))
             self._audit(actor, "task.commented", task_id, comment_id=cur.lastrowid)
-        return self.comments(task_id)[-1]
+        return self._comments(task_id)[-1]
+
+    def _comments(self, task_id: int) -> list[TaskComment]:
+        self._get_task(task_id)
+        return [TaskComment(**dict(r)) for r in self.conn.execute(
+            "SELECT * FROM task_comments WHERE task_id=? ORDER BY id", (task_id,))]
 
     def comments(self, task_id: int, principal=None) -> list[TaskComment]:
         self.get_task(task_id, principal)
-        return [TaskComment(**dict(r)) for r in self.conn.execute(
-            "SELECT * FROM task_comments WHERE task_id=? ORDER BY id", (task_id,))]
+        return self._comments(task_id)
 
     DELIVERABLE_KINDS = ("document", "code", "asset", "build", "report", "other")
 
@@ -482,7 +495,7 @@ class TaskManager:
         """Record a REFERENCE to a deliverable (a path inside the project, an execution id, a URL-less label).
         Nothing is read, copied or uploaded, and attaching does not mean the deliverable is accepted."""
         task = self._editable(task_id)
-        self._authorize(task.project_id, actor, "contribute", task)
+        self._authorize(task.project_id, actor, "task.deliverable", task)
         if task.status in TERMINAL_STATUSES:
             raise ValidationFailed(f"task {task_id} is {task.status.value}; deliverables can no longer be attached")
         if kind not in self.DELIVERABLE_KINDS:
@@ -497,18 +510,20 @@ class TaskManager:
             except sqlite3.IntegrityError:
                 raise ValidationFailed(f"deliverable '{name.strip()}' is already attached to task {task_id}") from None
             self._audit(actor, "task.deliverable_attached", task_id, name=name.strip(), kind=kind)
-        return self.deliverables(task_id)[-1] if cur else None
+        return self._deliverables(task_id)[-1] if cur else None
 
-    def deliverables(self, task_id: int, principal=None) -> list[TaskDeliverable]:
-        if principal is not None:
-            self.get_task(task_id, principal)
+    def _deliverables(self, task_id: int) -> list[TaskDeliverable]:
         return [TaskDeliverable(**dict(r)) for r in self.conn.execute(
             "SELECT * FROM task_deliverables WHERE task_id=? ORDER BY id", (task_id,))]
+
+    def deliverables(self, task_id: int, principal=None) -> list[TaskDeliverable]:
+        self.get_task(task_id, principal)
+        return self._deliverables(task_id)
 
     # ------------------------------------------------------- reassign / priority / archive
     def reassign(self, task_id: int, agent_id: str, actor: Actor, reason: str) -> Task:
         task = self._editable(task_id)
-        self._authorize(task.project_id, actor, "operate", task)
+        self._authorize(task.project_id, actor, "task.assign", task)
         if not task.assignee_agent_id:
             raise ValidationFailed("task has no assignee; use assign()")
         if not reason or not reason.strip():
@@ -526,8 +541,8 @@ class TaskManager:
     def archive_task(self, task_id: int, principal: Principal, reason: str) -> Task:
         """Soft-delete a FINISHED task (completed / cancelled / failed). Needs a verified human; nothing is erased."""
         who = self._identity().require_human(principal, Permission.OPERATE)
-        task = self.get_task(task_id)
-        self._authorize(task.project_id, who, "operate", task)
+        task = self._get_task(task_id)
+        self._authorize(task.project_id, who, "task.archive", task)
         if task.archived_at:
             raise ValidationFailed(f"task {task_id} is already archived")
         if task.status not in (TaskStatus.COMPLETED, TaskStatus.CANCELLED, TaskStatus.FAILED):
@@ -537,11 +552,11 @@ class TaskManager:
         with transaction(self.conn):
             self.conn.execute("UPDATE tasks SET archived_at=?, archived_by=? WHERE id=?", (utcnow_iso(), who.id, task_id))
             self._audit(who, "task.archived", task_id, reason=reason.strip())
-        return self.get_task(task_id)
+        return self._get_task(task_id)
 
     # ------------------------------------------------------- readiness / graph
-    def readiness(self, task_id: int, principal=None) -> dict:
-        task = self.get_task(task_id, principal)
+    def _readiness(self, task_id: int) -> dict:
+        task = self._get_task(task_id)
         unmet, bad = self.deps.unmet(task_id), self.deps.failed_or_cancelled(task_id)
         reasons = []
         if unmet:
@@ -558,15 +573,19 @@ class TaskManager:
             TaskStatus.PENDING, TaskStatus.READY, TaskStatus.ASSIGNED), "unmet": unmet, "blocked_by": bad,
             "reasons": reasons}
 
+    def readiness(self, task_id: int, principal=None) -> dict:
+        self.get_task(task_id, principal)
+        return self._readiness(task_id)
+
     def dependency_graph(self, project_id: int, principal=None) -> dict:
         """Data for visualising the dependency DAG: nodes, edges, and which tasks are ready / blocked."""
         tasks = self.list_tasks(project_id=project_id, principal=principal)
-        info = {t.id: self.readiness(t.id) for t in tasks}
+        info = {t.id: self._readiness(t.id) for t in tasks}
         return {"nodes": [{"id": t.id, "title": t.title, "status": t.status.value, "agent": t.assignee_agent_id}
                           for t in tasks],
                 "edges": [{"from": b, "to": a} for a, b in self.deps.edges(project_id)],   # prerequisite -> dependent
                 "ready": [i for i, r in info.items() if r["ready"]],
-                "blocked": [i for i, r in info.items() if r["blocked_by"] or self.get_task(i).status == TaskStatus.BLOCKED],
+                "blocked": [i for i, r in info.items() if r["blocked_by"] or self._get_task(i).status == TaskStatus.BLOCKED],
                 "order": self.deps.topological_order(project_id)}
 
     def waiting_approval(self, project_id: Optional[int] = None, principal=None) -> list[dict]:
