@@ -45,7 +45,7 @@ The new services (scheduler, director, recovery, release readiness...) are partl
 |---|---|
 | Dashboard 10 pages, services, audit | operational |
 | Unity registry, inspection, assets, C# inventory | operational (tested on synthetic projects) |
-| Unity build/test execution | implemented, **disabled by default**, needs external configuration, real editor untested |
+| Unity build/test execution | implemented, **disabled by default**, needs external configuration; validated with a real Unity 2022.3.28f1 on a minimal probe project only (see `UNITY_INTEGRATION.md`) |
 | Deliverables, gates, release preparation, recovery | operational |
 | Studio Director | operational but rule-based; planning only |
 | Bounded local autonomy | implemented; deterministic/human-attested providers only; manual `autonomous_tick` (no daemon) |

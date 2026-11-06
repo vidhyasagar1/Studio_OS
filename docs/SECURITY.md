@@ -158,8 +158,9 @@ elevates trust. Updates require the version you read (optimistic concurrency); v
   critical `production_release` approval consumed once, and `publish()` is always denied.
 * **Recovery:** bounded retries, no retry of policy/permanent failures, non-idempotent actions need an explicit human confirmation.
 * **Dashboard:** same escaping rules; the new pages are covered by the hostile-payload suite.
-Limits specific to these phases: operators are not scoped per project; C# inspection is regex-based; Unity execution is
-untested against a real editor; no browser-level test.
+Limits recorded at the time of Phases 6-8 (historical): operators were not scoped per project; C# inspection is regex-based (still true);
+Unity execution was untested against a real editor; no browser-level test. **Current state: per-project roles, a real-browser suite and a
+minimal real-Unity validation now exist; the up-to-date residual risks are in `SECURITY_MODEL.md` section 11.**
 
 ## 7. Known limitations and residual risks (read these)
 
@@ -209,3 +210,9 @@ engine, a single policy door for user-supplied paths, policy-enforced provider/g
 immutable Unity run evidence, editor-executable allowlist, Unity runs tied to a task, an external-provider activation gate that cannot
 succeed, opt-in real-browser tests (XSS payloads, authentication, isolation, localhost binding). Limits: see `SECURITY_REVIEW.md`
 ("Review 3") and the inventory of service-local checks in `GOVERNANCE.md`.
+
+## 6e. Controls added in Phase 9 (implemented and tested)
+Central project-action policy, anonymous vs infrastructure access, project-isolated workflows/memory/approvals/reports, separation of
+duties, exact minor-unit money arithmetic with DB guards, audit hash chain with verifier and health check, correlation ids, persisted
+session registry, key-based secret redaction, operator administration with self-change and last-owner guards, per-project provider
+grants, controlled open -> members transition. Limits and residual risks: `SECURITY_MODEL.md` section 11.

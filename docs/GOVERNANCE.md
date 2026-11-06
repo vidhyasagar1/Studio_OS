@@ -154,3 +154,28 @@ Direct service calls that skip the dashboard still hit the same checks, with the
 **Centralized governance is NOT complete.** Task operations are authorized locally through `ProjectAccess`; approvals, memory writes, agent
 lifecycle, attestation, workflow controls, operators/settings and the principal-less reads are not routed through `PolicyManager` and,
 except where stated, not project-aware.
+
+## Phase 9 inventory (current state; supersedes the earlier "service-local" lists where they differ)
+`PolicyManager` now decides **27 domain rules** (`enforce`) and **23 project actions** (`authorize`; table in
+`PROJECT_PERMISSION_MATRIX.md`). Every project action is exercised by a real denial in `tests/security/test_phase9_authorization.py`.
+| Operation | Central PolicyManager | Service-local enforcement | Project-aware | Tests |
+|---|---|---|---|---|
+| Task create/read/update/submit/comment/deliverable/assign/transition/dependency/refresh/archive/delete/review/gate | yes: `task.*` (14 keys) | verified principal, agent own-task rule | members-only: yes | `test_phase9_authorization`, `test_task_isolation` |
+| Workflow create / run controls / mode | yes: `workflow.create|execute|mode` | agents refused everywhere | yes | `test_phase9_authorization` |
+| Memory read / write / review / verify / conflicts | yes: `memory.*`, `data.read_memory` | trust derived from the principal | yes | `test_phase9_authorization`, `test_policy_enforcement` |
+| Approval request / decide | yes: `approval.request|decide` (project-bound) | verified requester, separation of duties, scoped single-use | when tied to a project | `test_phase9_authorization`, `test_governance*` |
+| Spending / reservation / budget revision | yes: `spending.*`, `budget.change` | exact minor units, headroom, scoped approvals, DB money guards | yes | `test_phase9_money`, `test_budget_controls` |
+| Production, release, recovery, Unity, provider activation | yes: `production.*`, `unity.*`, `release.*` | task-bound runs, bounded retries, confirmation for non-idempotent work | yes | `test_continuation`, `test_audit_gaps`, `test_phase9_recovery` |
+| Provider use / project provider grants | yes: `provider.use`, `production.admin` | per-project grant, activation always refuses | yes | `test_phase9_providers` |
+| Filesystem / git | yes: `filesystem.read`, `git.operate` | allowlists, redaction | optional | `test_policy_enforcement` |
+| Project membership, access mode, open -> members transition | `ProjectAccess` (own engine, audited) | owner/admin rules, last-owner protection, atomic transition | yes | `test_project_access`, `test_phase9_transition` |
+| Reports (project, studio, quality) | via `task.read` | aggregates cover only viewable projects | yes | `test_phase9_reports` |
+| Security / governance / health read models | local (`manage_operators` or verified human) | limited to viewable projects; no credential material | yes | `test_dashboard_phase9` |
+| Operator administration and sessions | local (`IdentityService`, `manage_operators`) | self-change guards, last-owner protection, audited | studio level | `test_phase9_identity_audit` |
+| Agent lifecycle | local (`require_human` or `system:registry`) | no caller-controlled bypass flag | no | `test_phase9_authorization`, `test_agent_workforce` |
+| Execution attestation / verification | local (`attest_ai` / `verify_results`) | agents never attest | no | `test_execution` |
+| Settings, backups, workflow-definition registration | local (verified human / startup) | - | no | `test_identity`, `test_core` |
+
+**Centralized governance is still not 100%:** agent lifecycle, attestation/verification, operator/settings administration and
+definition registration rely on service-local checks, and legacy `open` projects keep global-permission-only access until an
+administrator transitions them. Studio ownership administers membership only (`project.manage_members`); it grants no other project right.

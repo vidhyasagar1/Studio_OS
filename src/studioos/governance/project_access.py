@@ -49,6 +49,21 @@ ROLE_FINE: dict[str, frozenset[str]] = {
 AGENT_FINE = frozenset(f for c in AGENT_CAPS for f in FINE_OF_COARSE[c])
 
 
+def permission_matrix_markdown() -> str:
+    """Markdown of the role x capability matrices, generated from the tables above (docs/PROJECT_PERMISSION_MATRIX.md embeds it
+    and a test fails if the document drifts from the code)."""
+    roles = ("viewer", "reviewer", "operator", "admin", "owner")
+    lines = ["| Fine capability | Coarse group | " + " | ".join(roles) + " |", "|---|---|" + "---|" * len(roles)]
+    for fine in FINE_CAPABILITIES:
+        lines.append(f"| `{fine}` | {COARSE_OF_FINE[fine]} | " + " | ".join("x" if fine in ROLE_FINE[r] else "" for r in roles) + " |")
+    lines += ["", "| Coarse capability | Fine capabilities it contains |", "|---|---|"]
+    for coarse in CAPABILITIES:
+        lines.append(f"| `{coarse}` | " + ", ".join(f"`{f}`" for f in sorted(FINE_OF_COARSE[coarse])) + " |")
+    lines += ["", "Agents (in a members-only project, and only while assigned an open task there): "
+              + ", ".join(f"`{c}`" for c in sorted(AGENT_CAPS)) + " groups only."]
+    return chr(10).join(lines)
+
+
 class Member(BaseModel):
     id: int
     project_id: int

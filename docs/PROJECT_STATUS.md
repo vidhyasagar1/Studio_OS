@@ -1,55 +1,55 @@
 # Project Status
 
-Updated: 2026-11-06 - Branch `develop` - Phases 1-8 implemented. **Nothing from Phases 2-8 is committed or pushed.**
-Authoritative phase detail: `PHASE_STATUS.md`. Security detail: `SECURITY.md`, `SECURITY_REVIEW.md`.
+Updated: 2026-11-06 - Branch `develop` - Phases 1-9 implemented, committed and pushed to `origin/develop` (Phase 9 in verified increments).
+Authoritative phase detail: `PHASE_STATUS.md`. Security: `SECURITY_MODEL.md`, `SECURITY.md`, `SECURITY_REVIEW.md`. Operations: `OPERATIONAL_RUNBOOK.md`.
 
 ## Test result (measured)
-`pytest -q` (full suite, 4m43s): **674 passed, 10 skipped (8 opt-in browser tests + 2 symlink); browser suite 8 passed, 0 failed, 0 errors.**
+`pytest -q` (full suite, 8m24s): **806 passed, 11 skipped (9 opt-in browser tests + 2 symlink); browser suite 9 passed, 0 failed, 0 errors.**
 
-| Directory | Tests |
+| Directory | Tests (collected) |
 |---|---|
-| `tests/unit` | 232 |
-| `tests/integration` | 76 |
-| `tests/security` | 206 |
+| `tests/unit` | 321 |
+| `tests/integration` | 127 |
+| `tests/security` | 347 |
 | `tests/acceptance` | 13 |
+| `tests/browser` (opt-in) | 9 |
 
-The 1 skip is the symlink-escape test (needs a privilege this machine does not grant); an NTFS junction escape test ran and
-passed. **Coverage: not measured** (`pytest-cov` not installed; installs are not permitted).
+Skips: the 9 real-browser tests are opt-in (`STUDIOOS_BROWSER_TESTS=1`) and the 2 symlink-escape tests need a privilege this machine does
+not grant (NTFS junction variants ran). **Coverage: not measured** (`pytest-cov` is not installed; installs are not permitted).
 
 ## Phase status
 | Phase | Status |
 |---|---|
-| 1 / 1.1 Platform and governance hardening | COMPLETE (committed `d450711`, pushed to `origin/develop`) |
-| 2 AI Workforce | COMPLETE (uncommitted) |
-| 3 Task and Workflow Orchestration | PARTIALLY COMPLETE (uncommitted) |
-| 4 Studio Governance | PARTIALLY COMPLETE (uncommitted) |
-| 5 Studio Memory | COMPLETE (uncommitted) |
-| 6 Streamlit Dashboard | PARTIALLY COMPLETE (uncommitted; not browser-verified) |
-| 7 Unity Integration | PARTIALLY COMPLETE (uncommitted; synthetic projects only) |
-| 8 Autonomous Studio | PARTIALLY COMPLETE (uncommitted; rule-based Director, no real AI) |
+| 1 / 1.1 Platform and governance hardening | COMPLETE |
+| 2 AI Workforce | COMPLETE |
+| 3 Task and Workflow Orchestration | PARTIALLY COMPLETE (no outcome-based branching, concurrency or AI Director) |
+| 4 Studio Governance | PARTIALLY COMPLETE (23 project actions + 27 rules are central; agent lifecycle, attestation, operator/settings administration are service-local) |
+| 5 Studio Memory | COMPLETE (project-isolated since Phase 9) |
+| 6 Streamlit Dashboard | PARTIALLY COMPLETE (14 pages incl. Security and Access, Governance Overview, System Health; real-browser verified in Chrome; no UI for budget reservations/limits creation) |
+| 7 Unity Integration | PARTIALLY COMPLETE (validated with a real Unity 2022.3.28f1 on a **minimal probe project** only; see `UNITY_INTEGRATION.md`) |
+| 8 Autonomous Studio | PARTIALLY COMPLETE (rule-based Director, no real AI) |
+| 9 Security, governance and operational readiness | PARTIALLY COMPLETE (see `PHASE_9_IMPLEMENTATION_REPORT.md`; remaining items listed below) |
 
-Schema version 16, 49 tables, 14 agents. Gaps and evidence per criterion: `PHASE_STATUS.md`.
+Schema version 16, 49 tables, 66 triggers, 14 agents.
 
 ## Verified by actually running
-- Full test suite (above), including migration upgrade tests on populated older databases (data, FKs, triggers, rollback).
-- Phase 1.1 security regression suites unchanged and passing.
+- Full suite (above) and the real-browser suite; populated schema-5 and schema-6 databases upgrade to 16 with data preserved.
+- Real Unity 2022.3.28f1: open/inspect/build/error classification on a probe project (not a game).
+- Database health on temporary databases: integrity ok, 0 foreign-key violations, audit hash chain verified.
 
 ## Known limitations and remaining risks
-1. In-process trust boundary (code in the same process can reach the signing key); agents are configuration, not sandboxed.
-2. Local passphrase authentication only; no MFA/SSO. Dashboard is localhost only, no TLS.
-3. SQLite protections are tamper-resistant, not tamper-proof; database and backups are unencrypted.
-4. Thread handlers cannot be killed (reported honestly); process-isolated handlers can.
-5. Policy engine is not yet the single enforcement point (some rules evaluate-only).
-6. `human_verified` memory is protected from rewrites but can be assigned by raw SQL.
-7. No real AI provider exists; no external API, publishing or communication feature exists (denied by policy).
-8. No dashboard UI for scheduler, director, messaging, reservations, category limits, memory conflicts.
-9. The real dev database `data/studioos.db` (git-ignored) is an older schema and migrates to 10 on next start; create the
-   first owner with `operator-add` if none exists.
-10. Direct `git push` cannot be stopped by the application: enable GitHub branch protection on `main`.
-11. Unity integration is only tested against synthetic projects.
+1. In-process trust boundary; agents are configuration, not sandboxed. Local passphrase authentication only; no TLS (dashboard is localhost only).
+2. SQLite and backups are unencrypted; the audit hash chain detects edits/deletes/injection but not truncation of the newest rows, and pre-013 rows are unchained.
+3. Legacy `open` projects keep global-permission-only access (and accept plain-string actors) until an administrator transitions them.
+4. Central enforcement is not 100%: agent lifecycle, attestation/verification, operator/settings administration, workflow-definition registration.
+5. Money is exact in arithmetic but stored in `REAL` columns (guarded by triggers); no payment processing exists.
+6. No real AI provider exists; nothing can be activated (no client). No external API, publishing or communication feature exists.
+7. Unity: real validation covered a minimal probe project; real game projects, packages, the Test Framework and other platforms are unverified.
+8. Direct `git push` cannot be stopped by the application: enable GitHub branch protection on `main`.
+9. The development database `data/studioos.db` (git-ignored) was initialized by tooling and holds no operators or projects; create the first owner with `operator-add`.
 
 ## Blockers
-None.
+None. (A real game project and an authorized AI provider client are inputs for Phase 10, not blockers for this phase.)
 
 ## Next implementation action
-Review and commit Phases 2-5, then close the Phase 3/4 gaps and add front ends (see `NEXT_SESSION_HANDOVER.md`).
+See `PHASE_9_IMPLEMENTATION_REPORT.md` section 19 and `NEXT_SESSION_HANDOVER.md`.

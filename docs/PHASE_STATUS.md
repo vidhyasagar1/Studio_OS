@@ -305,3 +305,18 @@ for reservations/limits.
 Any real AI execution; external API / local model providers; publishing and external communication; automatic task completion;
 the Studio Director's understanding of free-form objectives; dashboard control of the scheduler, director, messaging,
 reservations, limits, conflicts.
+
+# Phase 9: security, governance and operational readiness (verified)
+| Area | Status | Evidence / remaining gap |
+|---|---|---|
+| Central policy enforcement | PARTIALLY COMPLETE | 27 domain rules + 23 project actions decided centrally (one real denial per action key tested); agent lifecycle, attestation, operator/settings administration, definition registration remain service-local |
+| Project-level security | PARTIALLY COMPLETE | tasks, workflows, memory, approvals, reports, production, Unity, budget, provider grants isolated; fine-grained matrix; `None` = anonymous; legacy `open` projects remain until transitioned (controlled, audited, atomic transition implemented) |
+| Operator and membership administration | COMPLETE for the specified operations | create/disable/re-enable/role change/inspect/sessions/membership, self-change and last-owner guards, all audited |
+| Approvals and budget | COMPLETE for the specified controls | separation of duties, verified requesters, expiry/single use, exact minor-unit arithmetic, DB money guards; money columns still `REAL` |
+| Audit and security | COMPLETE for the specified controls (with documented limits) | hash chain + verifier + health check, correlation ids, key-based secret redaction, session registry |
+| Memory security | COMPLETE | project isolation, trust from principal, IDOR-safe reads |
+| Recovery | COMPLETE for the specified tests | atomic resume, no automatic repeat of uncertain work, DB-interruption, repeated-request and restart tests |
+| Dashboard governance UI | COMPLETE | Security and Access, Governance Overview, System Health; backend-enforced; real-browser role-restriction test |
+| Unity validation | PARTIALLY COMPLETE | real Unity 2022.3.28f1 on a minimal probe project (build + error classification); no real game project |
+| AI provider readiness | COMPLETE as an interface | capabilities, health, cost estimate, bounded retry, project grants; nothing activated |
+| Performance | MEASURED | one regression of my own caught; indexes added (migration 016) |

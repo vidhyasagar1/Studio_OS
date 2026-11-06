@@ -91,6 +91,16 @@ PROJECT_ACTIONS: dict[str, ActionSpec] = {
 }
 
 
+def project_actions_markdown() -> str:
+    """Markdown table of PROJECT_ACTIONS (embedded in docs/PROJECT_PERMISSION_MATRIX.md; a test fails if the document drifts)."""
+    lines = ["| Action key | Project capability | Global permission (humans) | Agents | Audited when allowed | Purpose |",
+             "|---|---|---|---|---|---|"]
+    for key, s in PROJECT_ACTIONS.items():
+        lines.append(f"| `{key}` | {s.capability} | {s.human_perm.value if s.human_perm else '-'} | "
+                     f"{'may (own task)' if s.agents else 'never'} | {'yes' if s.audit_allowed else 'no'} | {s.description} |")
+    return chr(10).join(lines)
+
+
 @dataclass(frozen=True)
 class PolicyDecision:
     allowed: bool

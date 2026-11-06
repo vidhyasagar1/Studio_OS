@@ -37,3 +37,6 @@ supported `STUDIOOS_*` variable. No API key is needed or used.
 `docs/GOVERNANCE.md` · `docs/BUDGET_MANAGEMENT.md` · `docs/STUDIO_MEMORY.md` · `docs/DATABASE.md` · `docs/TESTING.md` ·
 `docs/NEXT_SESSION_HANDOVER.md` · `docs/IMPLEMENTATION_REPORT_PROMPT_1.md` · `docs/ROADMAP.md` · `docs/DECISIONS.md` ·
 `docs/CHANGELOG.md` · `CLAUDE.md`
+- `docs/SECURITY_MODEL.md` - what the code enforces and what it does not (Phase 9); `docs/PROJECT_PERMISSION_MATRIX.md` - roles and policy actions
+- `docs/OPERATIONAL_RUNBOOK.md` - start, health, backups, upgrades, operator administration, incidents, Unity validation
+- `docs/PHASE_9_INITIAL_AUDIT.md`, `docs/PHASE_9_IMPLEMENTATION_REPORT.md` - Phase 9 audit and results

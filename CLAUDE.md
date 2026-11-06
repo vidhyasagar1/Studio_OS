@@ -55,6 +55,14 @@ Agent definitions: `agents/<id>/profile.yaml` + `instructions.md` (repo root, da
      tasks). Pass `principal=` on reads; do not add string-actor fallbacks for members-only projects.
 10h. Recovery never repeats work automatically: non-idempotent retries need explicit human confirmation; no background daemon. The external
      provider gate (`providers/activation.py`) must keep refusing until a reviewed client exists and a code change enables it.
+10i. Project authorization goes through `PolicyManager.authorize(key, actor, project_id)` (keys in `PROJECT_ACTIONS`, default deny). `principal=None` is
+     an ANONYMOUS caller (legacy open projects only); in-process components use `service.for_component(name)`, never a "trusted" flag. Studio
+     ownership administers membership only (`project.manage_members`), nothing else.
+10j. Approvals: verified human requesters, no self-decisions while another approver exists, project-bound decisions need project review.
+     Money: exact minor-unit arithmetic (`budget_manager.cents`), never floats or epsilons. The audit log is hash-chained: never write to it
+     except through `AuditManager.log`, and never log secrets (redaction also applies by key name).
+10k. A phase is not "done" until each denied operation has a regression test; generated docs (`PROJECT_PERMISSION_MATRIX.md`) must match the code
+     (`tests/unit/test_phase9_docs.py`). Never import `studioos.dashboard.app` in scripts: it initializes the default database.
 11. Do not commit, push, or touch `main` without the founder's explicit instruction. No software installs.
 
 ## Conventions

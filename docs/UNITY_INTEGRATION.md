@@ -1,7 +1,7 @@
 # Unity Integration (Phase 7)
 
 Target: Unity 2022.3 LTS, Windows, PC/Steam. Everything below was tested against **synthetic** Unity project folders and a
-**fake editor script**; no real Unity project or editor was used. Real-editor behaviour is therefore unverified.
+**fake editor script**; no real Unity project or editor was used. Real-editor behaviour was unverified at that time; **superseded for the basic path by "Real Unity validation (Phase 9)" at the end of this file** (minimal probe project only).
 
 ## Registry (`integrations/unity/registry.py`) - COMPLETE (synthetic)
 * One Unity project per StudioOS project. Registration needs a verified human (`operate`). The folder must be absolute, resolve
@@ -60,7 +60,7 @@ Technical Director, Unity Programmer, Art Director, Asset Creator, Audio Designe
 stage owners in the A-J pipeline (`PRODUCTION_PIPELINE.md`). They work through tasks and deliverables; none can run Unity or
 approve assets.
 
-## Continuation additions (synthetic projects only; real Unity 2022.3 still unverified)
+## Continuation additions (synthetic projects at the time; see the Phase 9 real-Unity validation below)
 * **Build configuration validation** (`UnityRegistry.validate_build_configuration`): errors (no scenes, all scenes disabled, enabled
   scene missing or outside `Assets/`, editor not 2022.3) **block StudioOS from launching a build**; warnings (duplicate scene, missing
   productName/companyName/Packages manifest, non-numeric bundleVersion) are reported. Read-only.
@@ -72,3 +72,27 @@ approve assets.
 * **Restart recovery:** runs left `running` by a crash are closed as `failed` ("outcome unknown") by `recover_after_restart`.
 * Execution authorization is project-level: policy `unity.execute` plus the `execute` capability on members-only projects.
 Not done: validation against a real Unity project, real log format coverage beyond the markers above, other build targets, `-executeMethod`.
+
+
+## Real Unity validation (Phase 9, 2026-11-06) - minimal probe project only
+Environment: Unity Hub with Editor `2022.3.28f1` installed under `C:\Program Files\Unity\Hub\Editor\2022.3.28f1`. Unity reports
+`Version is '2022.3.28f1 (6bae5ce6b222) revision 7056988'`. A **minimal probe project** (one script, one scene, no packages, created for
+this validation; **not a game**) was driven in an isolated scratch directory with an isolated database:
+
+| Step | Observed result |
+|---|---|
+| Open + quit in batchmode (`-batchmode -nographics -quit`) | exit 0, "Exiting batchmode successfully now!", 0 compiler errors; Unity generated 20+ `ProjectSettings` files and `.meta` files; first open ~10-15 s |
+| Registry `register` + `inspect` | `valid` / `ok`, editor version `2022.3.28f1` |
+| `validate_build_configuration` before a scene existed | **not buildable: "no scenes in EditorBuildSettings"** - StudioOS refused to start a build (correct) |
+| Editor script creating a scene + build settings | exit 0, `Probe.unity` and its `.meta` created by Unity |
+| `validate_build_configuration` / `validate_assets` afterwards | buildable / valid, no issues |
+| Build through `UnityRunner.run_build` (clean project) | **succeeded**: exit 0, log present, `Game.exe` and `Game_Data` produced, 0 errors; the log contains `Build Finished, Result: Success.`; about 23 s |
+| Build through the runner with a script containing syntax errors | **failed**: exit 1, 3 errors `CS1525` classified `syntax`, marker `failure`; real compiler diagnostics parsed (file paths use backslashes) |
+
+Observed in Unity's log: licensing-client messages (`Code 10 while verifying Licensing Client signature ... ignoring`, `Access token is
+unavailable`) followed by `Successfully updated license`; builds were not blocked.
+
+**Not verified:** a real game project, package resolution / registry access, the Unity Test Framework (`-runTests`), IL2CPP or other
+platforms, long builds, concurrent runs, another Unity patch version. Treat the integration as **validated for the basic open / inspect /
+build / error-classification path on a minimal project**, not as production-proven. The repeatable procedure is in
+`OPERATIONAL_RUNBOOK.md` (section 7).

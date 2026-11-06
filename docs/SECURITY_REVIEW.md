@@ -108,3 +108,23 @@ task of any project by id, and agents could touch tasks assigned to other agents
   **674 passed, 10 skipped, 0 failed** (6m29s); skips = 8 opt-in browser tests + 2 symlink tests. Browser suite (`STUDIOOS_BROWSER_TESTS=1`,
   Chrome 156.0.8078.81) -> **8 passed**. New tests: 18 in `tests/security/test_task_isolation.py`, 1 in `test_dashboard_continuation.py`.
   Disabling `TaskManager._authorize` makes 14 of the 18 isolation tests fail (the other 4 are positive-path tests), so the tests do detect a bypass.
+
+# Review 5: Phase 9 (security, governance and operational readiness)
+Method: audit of the code first (`PHASE_9_INITIAL_AUDIT.md`), then regression tests that demonstrate each denied operation before a
+boundary is called fixed. Full table with evidence: `PHASE_9_IMPLEMENTATION_REPORT.md` sections 3-5.
+
+## Fixed (each with a regression test)
+Workflow run controls were unauthenticated; requesters could approve their own requests; human-name strings were accepted as approval
+requesters; `lifecycle.transition(trusted=True)` was a caller-controlled bypass; `principal=None` meant "unrestricted" for tasks,
+memory, scheduler preview and director plans; project memory was readable/writable across projects; project-bound approvals were
+decidable without membership; reports aggregated every project for any caller; the studio-owner shortcut applied to every admin-class
+capability (gates, execution mode, provider grants); `resume` could leave partial progress; secrets stored under credential-like KEYS
+were written to the audit log in clear (found by the new tests); money was compared with float epsilons; the audit log had no
+tamper evidence or correlation id; operator administration lacked re-enable, inspection, session control and self-change guards.
+
+## Remaining risks
+In-process trust boundary; unencrypted SQLite/backups, local passphrase authentication, no TLS; legacy `open` projects until an
+administrator transitions them (plain-string actors still accepted there); agent lifecycle, attestation/verification, operator/settings
+administration and definition registration are service-local rather than central; audit truncation and pre-013 rows are outside the hash
+chain; money columns are `REAL` (guarded, exact arithmetic); `verify_chain` cost is linear in log size; Unity validated on a minimal probe
+project only; no real AI provider. See `SECURITY_MODEL.md` section 11.

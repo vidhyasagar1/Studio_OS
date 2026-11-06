@@ -30,3 +30,13 @@ Schema 12. Coverage is not measured. See `PROJECT_STATUS.md` and `SECURITY.md`.
 
 ## Failing tests
 None. One skipped test needs symlink privilege (Developer Mode or elevated shell).
+
+## Phase 9 notes
+**What changed:** central project-action policy (`PROJECT_ACTIONS`), `None` = anonymous and infrastructure views, project-isolated
+workflows/memory/approvals/reports, audit hash chain + correlation ids + session registry (013), money guards (014), provider project
+grants (015), audit indexes (016), three new dashboard pages, controlled open -> members transition, real-Unity probe validation.
+**Breaking changes:** principal-less reads of members-only projects are refused (use a principal or `for_component(...)`); human-name
+strings are refused as approval requesters; `lifecycle.transition` has no `trusted` argument; a studio owner needs project-admin
+membership to change gates / execution mode / provider grants; nobody can change their own role or deactivate themself.
+**Start:** see `OPERATIONAL_RUNBOOK.md`. Back up before upgrading (migrations 013-016).
+**Remaining:** see `PHASE_9_IMPLEMENTATION_REPORT.md` sections 18-19 (Phase 10 recommendations).

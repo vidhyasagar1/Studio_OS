@@ -1,6 +1,17 @@
 # Changelog
 
-## 0.4.0 - Production integration completion and governance hardening (uncommitted)
+## 0.5.0 - Phase 9: security, governance and operational readiness
+- Central default-deny table of 23 project actions (`PolicyManager.authorize`) used by tasks, workflows, memory, approvals and reports; fine-grained capability matrix.
+- `principal=None` is anonymous; trusted components use infrastructure views (`core/infrastructure.py`).
+- Workflow run controls, memory and project-bound approvals are authorized and project-isolated; separation of duties and verified requesters for approvals; the `trusted` lifecycle bypass was removed.
+- Migration 013: audit hash chain, correlation ids, persisted session registry. Migration 014: money guards (exact minor-unit arithmetic in code). Migration 015: project provider permissions. Migration 016: audit query indexes.
+- Operator administration: re-enable, permission inspector, session inventory and revocation, self-change guards. Key-based secret redaction for audit details and logs.
+- Dashboard: Security and Access, Governance Overview, System Health; grouped, expanded navigation (14 pages).
+- Controlled open -> members transition; atomic recovery `resume`; provider capabilities/health/cost/retry interfaces (nothing activated).
+- Real Unity 2022.3.28f1 validated on a minimal probe project (documented limits).
+- Studio-owner shortcut narrowed to membership administration.
+
+## 0.4.0 - Production integration completion and governance hardening
 - Task isolation: `TaskManager` authorizes every mutating operation (verified principal, project role in members-only projects, agent own-task rule) and enforces reads when given a principal; `refresh` defaults to a system principal; dashboard task pages pass the signed-in principal.
 - Migration 012: `project_members`, `project_member_events`, `projects.access_mode`; migration 011 gained immutable/undeletable finished Unity runs.
 - Per-project roles and `ProjectAccess`; policy rules gained project capabilities; `production.*` gates; paths only via `PolicyManager.resolve_path`;
