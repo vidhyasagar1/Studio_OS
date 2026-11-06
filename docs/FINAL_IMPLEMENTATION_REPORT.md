@@ -1,0 +1,53 @@
+# Final implementation report (work in progress, updated after every work package)
+
+Status key: **Implemented and tested** / Implemented but untested / Partially implemented / Mocked / Interface only / Not implemented /
+Blocked by external dependency. Nothing is described as complete unless a test or a real run backs it.
+
+Starting point of this campaign: `148fd85` (Phase 9, schema 16). Measured at the start: working tree clean and in sync with
+`origin/develop`; no pytest/streamlit process running; development database and both backups unchanged
+(`data/studioos.db` 585,728 bytes, backups 479,232 and 585,728 bytes).
+
+## 1. Remaining-work inventory (WP1 result)
+| # | Work package | Status after this report's last update | Evidence / what is missing |
+|---|---|---|---|
+| WP1 | Repository audit | **Done** | this section; environment findings below |
+| WP2 | Central authorization completion | **Implemented and tested** | 12 studio actions + 25 project actions + 26 domain rules; generated `AUTHORIZATION_INVENTORY.md` (64 keys, drift test, every key has an enforcement point or is a declared placeholder); a negative test per key; commit `1d33534`. Still service-local: the global-permission layer (`require_human`) beneath the central decisions, by design |
+| WP3 | Audit chain and historical integrity | **Implemented and tested** | boundary table, checkpoints with HMAC (key outside the DB), exported anchors, truncation/gap/reorder/injection/invalid-checkpoint detection, rollback and 4-writer concurrency tests, populated-DB migration; commit `d86f081`. Limits documented (events after the newest checkpoint; attacker holding DB and key) |
+| WP4 | Legacy project transition | **Partially implemented** | Phase 9 delivered the dry run report, atomic confirmed transition, audit and dashboard control (tested). Missing: membership **recommendations**, per-project task-ownership counts, failure-audit record, preservation tests for memory/workflows, dashboard inventory table |
+| WP5 | Native integer financial storage | **Not implemented** | arithmetic is exact (integer minor units in code, DB guard triggers) but columns are still `REAL`; needs migration 018 (rebuild `budget_entries`, `budget_reservations`, `budget_allocations`, `budget_category_limits`, `approvals.max_amount` to integer minor units with a currency exponent table, totals compared before/after) |
+| WP6 | Encrypted backup and recovery | **Not implemented; blocked in part** | `backup_database` exists (SQLite backup API + integrity check + pruning). **No `cryptography` package is installed and installs are forbidden by organization policy**, so a pip-based AES-GCM backup cannot be built here. Plan: manifest + SHA-256 + retention + restore validation + Windows DPAPI (OS-provided, current-user scope, via `ctypes`) behind an `EncryptionProvider` interface; a passphrase/AES-GCM provider only if the library is later permitted |
+| WP7 | Real AI provider clients | **Not implemented** (interfaces exist) | `requests` 2.34 is installed, so Anthropic/OpenAI/local-model HTTP clients can be built and tested against a local mock server without any external call. No API credentials are available, so live tests would be opt-in and skipped |
+| WP8 | Unity real game project validation | **Partially implemented** | real Unity 2022.3.28f1 drove a minimal probe project (build succeeded, compiler errors classified). Missing: the disposable game project (player, camera, enemy, health), EditMode/PlayMode tests (need the Test Framework package, which may need network), artifact checks and audit verification on that project |
+| WP9 | Studio Director and workflow completion | **Not implemented** (rule-based planner and sequential workflows exist) | needs structured objectives, outcome-based branching, safe parallelism, AI-assisted planning through a configured provider (depends on WP7) |
+| WP10 | Dashboard completion | **Partially implemented** | 14 pages exist; missing controls listed in section 3 |
+| WP11 | Windows installation and operations | **Partially implemented** | `setup.bat`, `health_check.bat`, `run_dashboard.bat`, `run_tests.bat`, `check_env.bat` exist. Missing: `start.bat`/`stop.bat` with process tracking, `backup.bat`, `restore.bat`, isolated fresh-setup test, `INSTALLATION.md`, `BACKUP_RESTORE.md` |
+| WP12 | Performance and reliability | **Partially implemented** | audit/task/memory measured and tuned in Phase 9; not yet measured: workflow execution, Unity log ingestion at scale, concurrent task operations; graceful-shutdown/cleanup review pending |
+| WP13 | Full testing campaign | **In progress** | 828 passed / 11 skipped / 0 failed (unit, integration, security, acceptance, headless dashboard); 9 browser tests passed; see section 17-19 |
+| WP14 | Documentation | **Partially done** | this report, the generated inventories; `AI_PROVIDER_SETUP.md`, `INSTALLATION.md`, `BACKUP_RESTORE.md` do not exist yet |
+| WP15 | Final regression, commits, push | **Per-increment done**; final milestone pending | |
+
+## 2. Environment findings (WP1)
+Python 3.13.4; `.venv` has pydantic 2.14.3, pytest 9.2.0, `requests` 2.34.2, streamlit 1.66.1, websockets 17.4. **Not installed:**
+`cryptography`, `anthropic`, `openai`, `httpx`, `keyring`. Unity Hub with Editor 2022.3.28f1 (Windows standalone support present). No
+Unity project of the user's is registered. No AI API credentials exist in the environment (none were looked for in private stores).
+
+## 3. Dashboard gaps (WP10 input)
+Existing: Overview, Projects, AI Workforce, Task Management, Workflow Management, Scheduler and Studio Director, Studio Memory,
+Production and Unity, Governance and Approvals, Governance Overview, Budget and Finance, Security and Access, System Health, Reports and
+Settings. Missing controls: budget reservation / category-limit creation, agent messaging, workflow-definition administration, backup
+management, provider setup wizard, scheduler administration beyond run-one, role-matrix tests for all five project roles on every page.
+
+## 4. Results so far
+| Measure | Result |
+|---|---|
+| Schema | version 17, 51 tables, 71 triggers |
+| Full suite | 828 passed, 11 skipped (9 opt-in browser + 2 symlink), 0 failed |
+| Browser suite | 9 passed (Chrome 156.0.8078.81, headless, DevTools protocol) |
+| Commits | `1d33534` WP2, `d86f081` WP3 (both pushed, fast-forward) |
+
+## 5. Exact resume instructions
+1. `git fetch origin && git status` (expect clean, in sync, HEAD at or after `d86f081`).
+2. Work packages in order: WP4 (finish), WP5, WP6 (DPAPI path), WP7 (mock-server clients), WP8 (disposable game project), WP9, WP10,
+   WP11, WP12, then WP13-15. Design notes for each are in the inventory table above.
+3. Never run the dashboard app module in a script (it initializes `data/studioos.db`); use `STUDIOOS_DB_PATH` with a temp file for CLI
+   checks. Full suite: `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="src;." .venv\Scripts\python.exe -m pytest -q -p no:cacheprovider -rs`.
