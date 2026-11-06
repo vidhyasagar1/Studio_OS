@@ -149,7 +149,9 @@ class SecurityInsights:
                       "editor_file": s.unity_editor_path.name if s.unity_editor_path else "",
                       "projects": counts("SELECT status, COUNT(*) FROM unity_projects GROUP BY 1"),
                       "runs": counts("SELECT status, COUNT(*) FROM unity_runs GROUP BY 1"),
-                      "validated_with_real_unity": False,
+                      "validation": ("A real Unity 2022.3.28f1 was driven through StudioOS on a MINIMAL probe project (2026-11-06; see "
+                                     "docs/UNITY_INTEGRATION.md). Not validated on a real game project. StudioOS cannot tell a stand-in "
+                                     "editor from the real one, so this page does not claim validation for your configuration."),
                       "note": "Unity execution is disabled unless explicitly configured; results here come from StudioOS records."},
             "backups": self._backups(Path(s.backup_dir)),
             "audit_chain": o.audit.verify_chain(),

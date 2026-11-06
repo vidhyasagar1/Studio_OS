@@ -15,6 +15,29 @@ class ReportManager:
         self.conn, self.tasks, self.budget, self.approvals = conn, tasks, budget, approvals
         self.agents, self.audit, self.workflows = agents, audit, workflows
         self.executions, self.scheduler, self.memory = executions, scheduler, memory
+        self.policy = None            # PolicyManager, injected by the orchestrator
+
+    def _visible(self, principal) -> list[int]:
+        """Projects the caller may view. None = anonymous (legacy open projects only); trusted components pass a system
+        principal. Reports aggregate ONLY over these projects, so a members-only project never leaks through a total."""
+        ids = [p.id for p in self.tasks.list_projects()]
+        if self.policy is None or self.policy.access is None:
+            return ids
+        return self.policy.access.visible_project_ids(principal, ids)
+
+    def _authorize_project(self, principal, project_id: int) -> None:
+        if self.policy is not None:
+            self.policy.authorize("task.read", principal, project_id, resource="report")
+
+    _EXECUTION_KEYS = ("scheduled", "executed", "ai_execution_completed", "verified", "awaiting_human", "failed_or_timed_out")
+
+    @staticmethod
+    def _merge(counts: list[dict[str, int]], zero: dict[str, int]) -> dict[str, int]:
+        out: dict[str, int] = dict(zero)
+        for c in counts:
+            for k, v in c.items():
+                out[k] = out.get(k, 0) + v
+        return out
 
     def _status_counts(self, project_id: Optional[int] = None) -> dict[str, int]:
         counts = {s.value: 0 for s in TaskStatus}
@@ -35,21 +58,25 @@ class ReportManager:
                 "awaiting_human": sum(r["status"] == "awaiting_human" for r in rows),
                 "failed_or_timed_out": sum(r["status"] in ("failed", "timed_out") for r in rows)}
 
-    def studio_report(self) -> dict[str, Any]:
+    def studio_report(self, principal=None) -> dict[str, Any]:
         agents = self.agents.list()
+        ids = self._visible(principal)
+        marks = ",".join("?" * len(ids)) or "NULL"
         return {
             "generated_at": utcnow_iso(),
             "agents": {"registered": len(agents),
                        "active": sum(a.status.value == "active" for a in agents)},
-            "projects": len(self.tasks.list_projects()),
-            "tasks_by_status": self._status_counts(),
-            "pending_approvals": len(self.approvals.pending()),
-            "workflow_runs": len(self.workflows.list_runs()),
-            "executions": self._execution_counts(),
-            "audit_entries": self.audit.count(),
+            "projects": len(ids),
+            "tasks_by_status": self._merge([self._status_counts(i) for i in ids], {s.value: 0 for s in TaskStatus}),
+            "pending_approvals": len([a for a in self.approvals.pending() if a.project_id is None or a.project_id in ids]),
+            "workflow_runs": sum(len(self.workflows.list_runs(i)) for i in ids),
+            "executions": self._merge([self._execution_counts(i) for i in ids], {k: 0 for k in self._EXECUTION_KEYS}),
+            "audit_entries": self.conn.execute(
+                f"SELECT COUNT(*) FROM audit_log WHERE project_id IS NULL OR project_id IN ({marks})", ids).fetchone()[0],
         }
 
-    def project_report(self, project_id: int) -> dict[str, Any]:
+    def project_report(self, project_id: int, principal=None) -> dict[str, Any]:
+        self._authorize_project(principal, project_id)
         project = self.tasks.get_project(project_id)
         return {
             "generated_at": utcnow_iso(), "project": project.model_dump(),
@@ -61,9 +88,14 @@ class ReportManager:
             "executions": self._execution_counts(project_id),
         }
 
-    def quality_report(self, project_id: Optional[int] = None) -> dict[str, Any]:
+    def quality_report(self, project_id: Optional[int] = None, principal=None) -> dict[str, Any]:
         """Completion quality: how much 'completed' work has evidence, and what is still unverified."""
-        tasks = self.tasks.list_tasks(project_id=project_id)
+        if project_id is not None:
+            self._authorize_project(principal, project_id)
+            ids = [project_id]
+        else:
+            ids = self._visible(principal)
+        tasks = [t for i in ids for t in self.tasks.list_tasks(project_id=i)]
         completed = [t for t in tasks if t.status == TaskStatus.COMPLETED]
         with_exec, verified = [], []
         for t in completed:
@@ -72,16 +104,14 @@ class ReportManager:
                 with_exec.append(t.id)
             if life["result_verified"]:
                 verified.append(t.id)
+        marks = ",".join("?" * len(ids)) or "NULL"
         ai_unverified = self.conn.execute(
-            "SELECT COUNT(*) FROM memory_entries WHERE trust='ai_unverified'").fetchone()[0]
+            f"SELECT COUNT(*) FROM memory_entries WHERE trust='ai_unverified' AND (project_id IS NULL OR project_id IN ({marks}))",
+            ids).fetchone()[0]
         failed = [t.id for t in tasks if t.status == TaskStatus.FAILED]
         no_criteria = [t.id for t in tasks if not t.acceptance_criteria
                        and t.status not in (TaskStatus.CANCELLED, TaskStatus.COMPLETED)]
-        q = "SELECT * FROM unity_test_runs"
-        args: tuple = ()
-        if project_id is not None:
-            q, args = q + " WHERE project_id=?", (project_id,)
-        runs = self.conn.execute(q, args).fetchall()
+        runs = self.conn.execute(f"SELECT * FROM unity_test_runs WHERE project_id IN ({marks})", ids).fetchall()
         return {
             "generated_at": utcnow_iso(),
             "completed_tasks": len(completed),

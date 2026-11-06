@@ -2,7 +2,7 @@ from pathlib import Path
 
 import streamlit as st
 
-from ..components.ui import demo_notice, need_actor, project_picker, run_action, table
+from ..components.ui import current_principal, demo_notice, need_actor, project_picker, run_action, table
 
 
 def render(o) -> None:
@@ -12,7 +12,7 @@ def render(o) -> None:
     pid = project.id if project else None
     if project is None:
         demo_notice(o)
-    q = o.reports.quality_report(pid)
+    q = o.reports.quality_report(pid, principal=current_principal(o))
     c = st.columns(4)
     c[0].metric("Completed tasks", q["completed_tasks"])
     c[1].metric("…with execution record", q["completed_with_execution_record"])
@@ -35,7 +35,7 @@ def render(o) -> None:
                 if run_action(lambda: o.unity.ingest_test_results(project.id, Path(path.strip()), actor), "Ingested"):
                     st.rerun()
     st.subheader("Studio report")
-    rep = o.reports.studio_report()
+    rep = o.reports.studio_report(principal=current_principal(o))
     st.json(rep)
     if actor and st.button("Save reports as Markdown", key="ql_save"):
         def save():

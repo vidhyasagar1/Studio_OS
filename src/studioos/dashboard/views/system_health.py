@@ -35,8 +35,7 @@ def render(o) -> None:
         u = h["unity"]
         st.markdown(f"Unity execution enabled: **{u['execution_enabled']}** - editor configured: **{u['editor_configured']}**"
                     + (f" (`{md_escape(u['editor_file'], 60)}`)" if u["editor_file"] else ""))
-        st.warning("Validated against a real Unity installation: **" + ("yes" if u["validated_with_real_unity"] else "no")
-                   + "**. " + u["note"])
+        st.warning(md_escape(u["validation"], 400) + " " + md_escape(u["note"], 200))
         table([{"project status": k, "count": v} for k, v in u["projects"].items()], "No Unity projects registered.")
         table([{"run status": k, "count": v} for k, v in u["runs"].items()], "No Unity runs recorded.")
     with tabs[4]:

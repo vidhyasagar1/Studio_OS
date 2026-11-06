@@ -3,7 +3,7 @@ import streamlit as st
 from ...core.exceptions import StudioOSError
 from ...studio.projects import MODES, STAGES
 from ...governance.project_access import ROLES
-from ..components.ui import (badge, demo_banner, md_escape, need_actor, operator_or_none, plain,
+from ..components.ui import (badge, current_principal, demo_banner, md_escape, need_actor, operator_or_none, plain,
                              run_action, table, visible_projects)
 
 
@@ -12,7 +12,7 @@ def render(o) -> None:
     projects = visible_projects(o)
     rows = []
     for p in projects:
-        counts = o.reports.project_report(p.id)["tasks_by_status"]
+        counts = o.reports.project_report(p.id, principal=current_principal(o))["tasks_by_status"]
         rows.append({"id": p.id, "name": p.name, "status": p.status, "genre": p.genre, "platform": p.platform,
                      "engine": p.engine, "stage": p.production_stage, "mode": p.execution_mode, "demo": p.is_demo,
                      "tasks": sum(counts.values()), "completed": counts["completed"],
@@ -41,7 +41,7 @@ def render(o) -> None:
     st.subheader(md_escape(p.name))
     badge(p.status)
     plain(p.description, "(no description)")
-    rep = o.reports.project_report(p.id)
+    rep = o.reports.project_report(p.id, principal=current_principal(o))
     c = st.columns(3)
     c[0].metric("Open tasks", sum(v for k, v in rep["tasks_by_status"].items() if k not in ("completed", "cancelled")))
     c[1].metric("Overdue", len(rep["overdue"]))

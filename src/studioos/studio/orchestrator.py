@@ -128,6 +128,7 @@ class StudioOrchestrator:
             setattr(self.director, _name, getattr(self, _name))
         self.reports = ReportManager(conn, self.tasks.for_component("reports"), self.budget, self.approvals, self.agents,
                                      self.audit, self.workflows, self.executions, self.scheduler, self.memory)
+        self.reports.policy = self.policy
 
     # ----------------------------------------------------------- construction
     @classmethod

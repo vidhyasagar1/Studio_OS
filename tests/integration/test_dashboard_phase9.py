@@ -70,7 +70,8 @@ def test_system_health_reports_every_area_without_claiming_real_unity_validation
     assert {"checks", "schema", "agents", "workflows", "executions", "unity", "backups", "audit_chain"} <= set(h)
     assert h["schema"]["current"] == h["schema"]["latest"] == 16 and h["schema"]["applied"][-1] == "016_audit_query_indexes"
     assert h["audit_chain"]["ok"] and any(c["name"] == "audit:chain" and c["ok"] for c in h["checks"])
-    assert h["unity"]["execution_enabled"] is False and h["unity"]["validated_with_real_unity"] is False
+    assert h["unity"]["execution_enabled"] is False and "MINIMAL probe project" in h["unity"]["validation"]
+    assert "validated_with_real_unity" not in h["unity"]                              # no boolean claim the app cannot back
     assert h["agents"]["by_state"] and h["backups"]["count"] == 0 and h["backups"]["integrity"] == "no backups found"
 
 

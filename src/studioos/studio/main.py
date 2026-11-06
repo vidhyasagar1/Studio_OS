@@ -67,7 +67,7 @@ def cmd_backup(settings, _args) -> int:
 def cmd_status(settings, _args) -> int:
     o = _orch(settings)
     try:
-        print(json.dumps(o.reports.studio_report(), indent=2))
+        print(json.dumps(o.reports.studio_report(o.identity.issue_system("cli")), indent=2))
     finally:
         o.close()
     return 0
@@ -96,7 +96,7 @@ def cmd_workflows(settings, _args) -> int:
 def cmd_report(settings, _args) -> int:
     o = _orch(settings)
     try:
-        md = o.reports.to_markdown("Studio report", o.reports.studio_report())
+        md = o.reports.to_markdown("Studio report", o.reports.studio_report(o.identity.issue_system("cli")))
         print(md)
         print(f"saved: {o.reports.save('studio_report', md, settings.reports_dir)}")
     finally:
