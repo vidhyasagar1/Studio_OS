@@ -20,7 +20,7 @@ Dashboard (Streamlit, sign-in)  /  CLI (studio/main.py, operator auth)
         core: config · database(transaction, backup) · migrations(FK-off mode) · models · identity       | external_api (DISABLED)
               fs_policy · permissions · exceptions · logging · health                                    | local_model (NOT_CONFIGURED)
                     |
-        SQLite (database/migrations/001..013, 58 triggers enforce key invariants, FTS5 memory index)
+        SQLite (database/migrations/001..014, 63 triggers enforce key invariants, FTS5 memory index)
 ```
 
 ## Trust boundary
@@ -58,7 +58,7 @@ See `FINAL_SYSTEM_ARCHITECTURE.md`.
 `tasks`, `unity_builds`, `unity_test_runs`, `usage_records`, `workflow_definitions`, `workflow_events`,
 `workflow_run_stages`, `workflow_runs`; Phases 6-8 (migration 011): `checkpoints`, `deliverable_reviews`,
 `deliverable_versions`, `deliverables`, `project_assets`, `project_milestones`, `quality_gates`, `release_plans`,
-`task_failures`, `unity_projects`, `unity_runs`; migration 012: `project_members`, `project_member_events`; migration 013: `operator_sessions` (details in `DATABASE.md`, `FINAL_SYSTEM_ARCHITECTURE.md`).
+`task_failures`, `unity_projects`, `unity_runs`; migration 012: `project_members`, `project_member_events`; migration 013: `operator_sessions`; migration 014 adds money guards (triggers only) (details in `DATABASE.md`, `FINAL_SYSTEM_ARCHITECTURE.md`).
 
 ## Deviations from the originally requested structure (and why)
 | Requested | Actual | Reason |

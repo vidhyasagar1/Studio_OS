@@ -8,6 +8,7 @@ import json
 import re
 import sqlite3
 from datetime import datetime, timedelta
+from decimal import Decimal
 from typing import Callable, Optional
 
 from ..core.database import transaction, utcnow
@@ -25,6 +26,11 @@ SCOPED_CATEGORIES = SPEND_CATEGORIES | {ActionCategory.BUDGET_CHANGE}
 # Labels of NON-human requesters (an agent or a system component). They carry no authority, so an unverified label is acceptable;
 # a human requester must be a verified Principal.
 _NON_HUMAN_LABEL = re.compile(r"(agent|system):[A-Za-z0-9_.-]{1,64}")
+def _cents(value) -> int:
+    """Exact integer minor units (no float epsilon): scoped approvals compare amounts as integers."""
+    return int((Decimal(str(value)) / Decimal("0.01")).to_integral_value())
+
+
 _RISK_ORDER = {RiskLevel.LOW: 0, RiskLevel.MEDIUM: 1, RiskLevel.HIGH: 2, RiskLevel.CRITICAL: 3}
 
 
@@ -242,7 +248,7 @@ class ApprovalManager:
         if project_id is not None and ap.project_id is not None and ap.project_id != project_id:
             raise ApprovalRequired(f"approval {approval_id} is for a different project")
         if amount is not None:
-            if ap.max_amount is None or amount > ap.max_amount + 1e-9:
+            if ap.max_amount is None or _cents(amount) > _cents(ap.max_amount):
                 raise ApprovalRequired(f"amount {amount} exceeds what approval {approval_id} authorizes "
                                        f"({ap.max_amount})")
             if currency is not None and ap.currency != currency:

@@ -50,8 +50,8 @@ def v6(tmp_path):
 def test_upgrade_preserves_data_and_foreign_keys(v6):
     applied = migrations.migrate(v6)
     assert applied == ["007_workforce", "008_orchestration", "009_governance_ii", "010_memory_ii", "011_production",
-                       "012_project_access", "013_security_ops"]
-    assert migrations.current_version(v6) == migrations.latest_version() == 13
+                       "012_project_access", "013_security_ops", "014_money_guards"]
+    assert migrations.current_version(v6) == migrations.latest_version() == 14
     assert v6.execute("PRAGMA foreign_key_check").fetchall() == []
     assert v6.execute("PRAGMA foreign_keys").fetchone()[0] == 1              # re-enabled after the rebuild
     assert v6.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
