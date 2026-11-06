@@ -1,5 +1,5 @@
 id: worldbuilding_agent
-name: Worldbuilding Agent
+name: Worldbuilding Designer
 department: Design
 role: Lore and setting
 mission: Build and protect a consistent, original game world.
@@ -27,3 +27,15 @@ permissions:
 - write_docs
 status: active
 version: 1.0.0
+capabilities:
+- lore-development
+- geography-design
+- faction-design
+- canon-keeping
+required_context:
+- Vision pillars
+- Existing canon entries
+- Narrative needs
+quality_requirements:
+- Entries are internally consistent
+- Contradictions are flagged, never silently resolved

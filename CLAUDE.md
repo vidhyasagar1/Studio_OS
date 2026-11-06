@@ -12,9 +12,11 @@ game studio. Package: `src/studioos/`. No Unity game code yet. Phase 1.1 = gover
 
 ## Layout
 `core/` config, database (transactions, backup), migrations, models, identity, fs_policy, permissions, health, logging ·
-`agents/` schemas, registry, base_agent, execution_adapter · `tasks/` · `workflows/` · `governance/` (approvals,
-budget ledger, audit, policy) · `memory/` · `providers/` · `integrations/{unity,git,steam}` · `studio/` (orchestrator,
-scheduler, events, reports, CLI) · `dashboard/{components,views}`. SQL: `database/migrations/`.
+`agents/` schemas, registry, lifecycle, runtime, messaging, validation, base_agent, execution_adapter · `tasks/` ·
+`workflows/` · `governance/` (approvals, budget ledger, audit, policy) · `memory/` (+ embeddings interface) · `providers/` ·
+`production/` (deliverables, quality, release, recovery) · `governance/project_access.py` · `providers/activation.py` · `integrations/{unity (registry, csharp, runner),git,steam}` ·
+`studio/` (orchestrator, scheduler, director, projects, insights, events, reports, CLI) ·
+`dashboard/{components,views}`. SQL: `database/migrations/` (001-012). Per-area docs: `docs/AGENT_WORKFORCE.md` etc.
 Agent definitions: `agents/<id>/profile.yaml` + `instructions.md` (repo root, data not code).
 **Do not rename `dashboard/views` back to `pages`** (Streamlit legacy page discovery breaks the app).
 
@@ -34,7 +36,25 @@ Agent definitions: `agents/<id>/profile.yaml` + `instructions.md` (repo root, da
 8. Never record work as executed/verified unless it was. `ai_executed` is True only after a human attests it.
 9. No secrets in code, logs, tests, docs or Git. Settings use `SecretStr`. `.env` is untracked. Test passphrases are
    throwaway values used only on temporary databases.
-10. All writes go through `core.database.transaction()`. Schema change = new numbered migration (never edit applied ones).
+10. All writes go through `core.database.transaction()`. Schema change = new numbered migration (never edit applied ones;
+    a table rebuild needs the `-- migration: foreign_keys=off` header and must pass `foreign_key_check`).
+10a. Agents never trigger execution, change lifecycle state, approve, verify or write studio memory. Restricting moves
+     (pause/disable) are open; restoring capability needs a verified human. Messages never change state.
+10b. The scheduler stays sequential and bounded; the Studio Director stays rule-based and cannot approve or execute.
+10c. Memory authority: `human_verified` entries are authoritative; never add a path that lets an agent/system change them.
+10d. Policy is default-deny; new sensitive actions need an explicit rule in `PolicyManager`. Do not implement external API,
+     data-transfer, communication or publishing features without an approved design: they are denied by policy on purpose.
+10e. Unity: only registered projects inside approved roots; no `shell=True`; runs need explicit enablement, a valid project, a
+     non-`planning_only` mode and a verified human; success needs evidence (exit code alone is never success).
+10f. Task completion is not acceptance: approved deliverables are frozen, reviews/gates/release approvals are human-only, and
+     nothing publishes (`ReleaseService.publish` is denied by policy). No unrestricted autonomy mode; `bounded_local` is owner-set.
+10g. Project access: `ProjectAccess` (roles viewer/reviewer/operator/admin/owner) is checked in addition to global permissions; new projects
+     are members-only (`ProjectService.create_project`); studio ownership administers membership but is not membership. User-supplied paths
+     go through `PolicyManager.resolve_path` (a test forbids other `fs.resolve` callers). Never accept a name string as identity.
+10g2. Task operations are authorized in `TaskManager._authorize` (members-only: verified principal + project role; agents only touch their own
+     tasks). Pass `principal=` on reads; do not add string-actor fallbacks for members-only projects.
+10h. Recovery never repeats work automatically: non-idempotent retries need explicit human confirmation; no background daemon. The external
+     provider gate (`providers/activation.py`) must keep refusing until a reviewed client exists and a code change enables it.
 11. Do not commit, push, or touch `main` without the founder's explicit instruction. No software installs.
 
 ## Conventions

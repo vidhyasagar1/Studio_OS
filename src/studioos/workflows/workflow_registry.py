@@ -1,8 +1,10 @@
 """Workflow definitions: load, validate (unique ids, known deps, acyclic) and register."""
 from __future__ import annotations
 
+import hashlib
+import json
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 import yaml
 from pydantic import BaseModel, Field, ValidationError, field_validator
@@ -24,6 +26,28 @@ class StageDefinition(BaseModel):
     priority: TaskPriority = TaskPriority.NORMAL
     max_retries: Optional[int] = Field(default=None, ge=0, le=10)
     approval_category: Optional[ActionCategory] = None
+    # conditional stage: {param: name, equals: value | in: [values], default: value-if-param-missing (default true)}
+    run_if: Optional[dict[str, Any]] = None
+
+    @field_validator("run_if")
+    @classmethod
+    def _run_if(cls, v):
+        if v is None:
+            return v
+        if not isinstance(v.get("param"), str) or not v["param"] or (("equals" in v) == ("in" in v)):
+            raise ValueError("run_if needs 'param' and exactly one of 'equals' / 'in'")
+        if "in" in v and not isinstance(v["in"], list):
+            raise ValueError("run_if.in must be a list")
+        if set(v) - {"param", "equals", "in", "default"}:
+            raise ValueError("run_if allows only param, equals, in, default")
+        return v
+
+    def applies(self, parameters: dict[str, Any]) -> bool:
+        """Should this stage be part of a run with these parameters?"""
+        if self.run_if is None:
+            return True
+        val = parameters.get(self.run_if["param"], self.run_if.get("default", True))
+        return val in self.run_if["in"] if "in" in self.run_if else val == self.run_if["equals"]
 
     @field_validator("acceptance_criteria")
     @classmethod
@@ -40,6 +64,10 @@ class WorkflowDefinition(BaseModel):
     description: str = ""
     max_retries: int = Field(default=2, ge=0, le=10)
     stages: list[StageDefinition] = Field(min_length=1)
+
+    @property
+    def content_hash(self) -> str:
+        return hashlib.sha256(json.dumps(self.model_dump(mode="json"), sort_keys=True).encode("utf-8")).hexdigest()[:16]
 
     def stage(self, stage_id: str) -> StageDefinition:
         for s in self.stages:

@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.4.0 - Production integration completion and governance hardening (uncommitted)
+- Task isolation: `TaskManager` authorizes every mutating operation (verified principal, project role in members-only projects, agent own-task rule) and enforces reads when given a principal; `refresh` defaults to a system principal; dashboard task pages pass the signed-in principal.
+- Migration 012: `project_members`, `project_member_events`, `projects.access_mode`; migration 011 gained immutable/undeletable finished Unity runs.
+- Per-project roles and `ProjectAccess`; policy rules gained project capabilities; `production.*` gates; paths only via `PolicyManager.resolve_path`;
+  `provider.use`, `git.operate`, `unity.record_build`, `project.modify`, `data.read_memory` now enforced (inventory in `GOVERNANCE.md`).
+- Scheduler and Studio Director dashboard page; Memory page (search, history, provenance, conflicts, supersede); project access UI.
+- Recovery: checkpoint validation, partial-work detection, failed-task inspection, resume, restart recovery for Unity runs.
+- Unity: build-configuration and asset validation, diagnostic classification, failure markers, failing-test details, editor allowlist, tasks required.
+- Provider activation gate (always refuses; no client). Opt-in real-browser tests (`tests/browser`). Dashboard now bound to localhost.
+- Breaking: string identities are refused by `set_project_status`, `record_build`, `ingest_test_results`, asset operations and deliverables;
+  `unity_validate/unity_inspect` need a principal; Unity runs need a task.
+
+## 0.3.0 - Phases 6-8 (uncommitted)
+- Migration 011 (11 tables, 7 triggers): milestones, Unity registry/assets/runs, deliverables (versions, reviews), quality gates,
+  release plans, failure records, checkpoints; project profile and execution mode.
+- New: `production/*`, `integrations/unity/{registry,csharp,runner}.py`, `studio/{projects,insights}.py`, `RPG_STUDIO_PIPELINE`
+  (35 stages), scheduler mode gate and `autonomous_tick`, Director context/cost/collaboration/report, policy rules
+  `unity.execute` and `release.*`.
+- Dashboard: ten pages (new Production and Unity, Reports and Settings; Overview, Projects, Workforce, Tasks, Workflows, Budget extended).
+- Settings: `STUDIOOS_STUDIO_NAME`, `STUDIOOS_UNITY_EXECUTION_ENABLED`, `STUDIOOS_UNITY_EDITOR_PATH`, `STUDIOOS_UNITY_RUN_TIMEOUT`.
+- Behaviour change: unattended (system principal) scheduler runs now require a `bounded_local` project; `planning_only` blocks execution.
+
+## 0.2.0 - 2026-11-06 (Prompt 1: Phases 2-5, uncommitted on `develop`)
+- **Phase 2 workforce:** agent lifecycle (6 states, authority-checked, CAS, history), definition versions, richer definition
+  schema (capabilities, required context, quality requirements), `AgentRuntime` (context, versioned prompt, output validation,
+  health), provider statuses (+ `local_model` slot), agent messaging and delegation, restart recovery. Migration 007.
+- **Phase 3 orchestration:** task comments, deliverable references, archive, reassign, readiness/graph data, waiting-approval view;
+  conditional workflow stages, persisted workflow versions, `GAME_PRODUCTION` workflow, restart recovery; sequential `Scheduler`
+  with recorded decisions; rule-based `StudioDirectorService`; `ExecutionAdapter.abandon`. Migration 008.
+- **Phase 4 governance:** 4 new approval categories, risk/evidence/required authority, owner threshold, immutable approvals;
+  reservations, category limits, approved budget revisions, 10 new expense categories, budget report; central default-deny
+  `PolicyManager`; audit `project_id`/`result`. Migration 009 (table rebuild with FK-off mode).
+- **Phase 5 memory:** 5 verification statuses, review/verify/supersede, protected authoritative entries, FTS5 retrieval, filters,
+  review/expiry, persisted conflicts with report/resolve/dismiss, embeddings interface. Migration 010.
+- 34 tables, 44 triggers, migrations 007-010; many new tests (see `docs/TESTING.md`).
+- Fixed along the way: messaging audit lacked project id; provenance key naming; `WorkflowRun` model lacked new columns.
+
 ## 0.1.1 - 2026-11-06 (Phase 1.1 governance hardening, uncommitted on `develop`)
 - **Identity:** `IdentityService` (operators, scrypt, lockout, signed principals, roles); all human-only operations now
   require a verified principal. Migration `006_hardening.sql`.

@@ -11,3 +11,4 @@ gatherUsageStats = false
 
 [server]
 headless = true
+address = "localhost"      # never listen on the network: the dashboard has no TLS or remote hardening

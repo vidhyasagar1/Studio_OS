@@ -4,6 +4,7 @@ Authority is a verified Principal (see core/identity.py). A name string never de
 """
 from __future__ import annotations
 
+import json
 import sqlite3
 from datetime import datetime, timedelta
 from typing import Callable, Optional
@@ -11,25 +12,32 @@ from typing import Callable, Optional
 from ..core.database import transaction, utcnow
 from ..core.exceptions import (ApprovalRequired, ConfigurationError, NotFoundError, ValidationFailed)
 from ..core.identity import Actor, Permission, Principal, actor_name
-from ..core.models import ALLOWED_CURRENCIES, ActionCategory, Approval, ApprovalStatus
+from ..core.models import (ALLOWED_CURRENCIES, CATEGORY_RISK, EVIDENCE_REQUIRED, ActionCategory, Approval,
+                           ApprovalStatus, RiskLevel)
 
 MAX_TTL_HOURS = 24 * 30
 MAX_AMOUNT = 10_000_000
 SPEND_CATEGORIES = frozenset({ActionCategory.PURCHASE, ActionCategory.PAID_SUBSCRIPTION})
+# approvals that name a project, a maximum amount and a currency (a budget revision is scoped the same way)
+SCOPED_CATEGORIES = SPEND_CATEGORIES | {ActionCategory.BUDGET_CHANGE}
+_RISK_ORDER = {RiskLevel.LOW: 0, RiskLevel.MEDIUM: 1, RiskLevel.HIGH: 2, RiskLevel.CRITICAL: 3}
 
 
 class ApprovalManager:
     def __init__(self, conn: sqlite3.Connection, audit=None, clock: Callable[[], datetime] = utcnow,
-                 default_ttl_hours: int = 72, identity=None):
+                 default_ttl_hours: int = 72, identity=None, owner_spend_threshold: float = 1000.0):
         self.conn, self.audit, self.clock, self.identity = conn, audit, clock, identity
         self.default_ttl_hours = default_ttl_hours
+        self.owner_spend_threshold = owner_spend_threshold      # scoped approvals above this need an owner
 
     def _now(self) -> str:
         return self.clock().isoformat(timespec="seconds")
 
-    def _audit(self, actor: Actor, action: str, approval_id: int, **details):
+    def _audit(self, actor: Actor, action: str, approval_id: int, result: str = "success", **details):
         if self.audit:
-            self.audit.log(actor, action, "approval", str(approval_id), category="approval", details=details)
+            row = self.conn.execute("SELECT project_id FROM approvals WHERE id=?", (approval_id,)).fetchone()
+            self.audit.log(actor, action, "approval", str(approval_id), category="approval", details=details,
+                           project_id=row[0] if row else None, result=result)
 
     def _human(self, principal: object, permission: Permission) -> Principal:
         if self.identity is None:
@@ -39,7 +47,8 @@ class ApprovalManager:
     # ------------------------------------------------------------- requests
     def validate_request(self, category, subject: str, requested_by: Actor, details: str = "",
                          ttl_hours: Optional[int] = None, project_id: Optional[int] = None,
-                         max_amount: Optional[float] = None, currency: Optional[str] = None) -> ActionCategory:
+                         max_amount: Optional[float] = None, currency: Optional[str] = None,
+                         evidence: Optional[list[str]] = None, risk: Optional[RiskLevel] = None) -> ActionCategory:
         try:
             cat = ActionCategory(category)
         except ValueError:
@@ -52,9 +61,16 @@ class ApprovalManager:
             raise ValidationFailed("requested_by required")
         if ttl_hours is not None and not (1 <= ttl_hours <= MAX_TTL_HOURS):
             raise ValidationFailed(f"ttl_hours must be between 1 and {MAX_TTL_HOURS}")
-        if cat in SPEND_CATEGORIES:
+        ev = list(evidence or [])
+        if len(ev) > 20 or any((not isinstance(e, str)) or not e.strip() or len(e) > 500 for e in ev):
+            raise ValidationFailed("evidence: up to 20 non-empty strings of at most 500 characters")
+        if cat.value in EVIDENCE_REQUIRED and (not ev or not details.strip()):
+            raise ValidationFailed(f"'{cat.value}' approvals need a written reason (details) and at least one evidence reference")
+        if risk is not None and _RISK_ORDER[RiskLevel(risk)] < _RISK_ORDER[CATEGORY_RISK[cat.value]]:
+            raise ValidationFailed(f"risk cannot be classified below '{CATEGORY_RISK[cat.value].value}' for {cat.value}")
+        if cat in SCOPED_CATEGORIES:
             if project_id is None or max_amount is None or currency is None:
-                raise ValidationFailed("spend approvals need project_id, max_amount and currency")
+                raise ValidationFailed("spend and budget-change approvals need project_id, max_amount and currency")
             if not isinstance(max_amount, (int, float)) or not (0 < max_amount <= MAX_AMOUNT) or max_amount != max_amount:
                 raise ValidationFailed(f"max_amount must be > 0 and <= {MAX_AMOUNT}")
             if currency not in ALLOWED_CURRENCIES:
@@ -62,24 +78,28 @@ class ApprovalManager:
             if self.conn.execute("SELECT 1 FROM projects WHERE id=?", (project_id,)).fetchone() is None:
                 raise NotFoundError(f"project {project_id} not found")
         elif max_amount is not None or currency is not None:
-            raise ValidationFailed("amount/currency only apply to purchase and subscription approvals")
+            raise ValidationFailed("amount/currency only apply to purchase, subscription and budget-change approvals")
         return cat
 
     def request(self, category: ActionCategory, subject: str, requested_by: Actor,
                 task_id: Optional[int] = None, details: str = "", ttl_hours: Optional[int] = None,
                 project_id: Optional[int] = None, max_amount: Optional[float] = None,
-                currency: Optional[str] = None) -> Approval:
+                currency: Optional[str] = None, evidence: Optional[list[str]] = None,
+                risk: Optional[RiskLevel] = None) -> Approval:
         cat = self.validate_request(category, subject, requested_by, details, ttl_hours, project_id,
-                                    max_amount, currency)
+                                    max_amount, currency, evidence, risk)
+        level = RiskLevel(risk) if risk is not None else CATEGORY_RISK[cat.value]
+        needs = ("change_governance" if cat in SCOPED_CATEGORIES and max_amount is not None
+                 and max_amount > self.owner_spend_threshold else "approve_requests")
         expires = (self.clock() + timedelta(hours=ttl_hours or self.default_ttl_hours)).isoformat(timespec="seconds")
         with transaction(self.conn):
             cur = self.conn.execute(
                 """INSERT INTO approvals (category,subject,details,task_id,requested_by,created_at,expires_at,
-                   project_id,max_amount,currency) VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                   project_id,max_amount,currency,risk,evidence,required_permission) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (cat.value, subject.strip(), details, task_id, actor_name(requested_by).strip(), self._now(),
-                 expires, project_id, max_amount, currency))
+                 expires, project_id, max_amount, currency, level.value, json.dumps(list(evidence or [])), needs))
             self._audit(requested_by, "approval.requested", cur.lastrowid, category=cat.value, subject=subject,
-                        project_id=project_id, max_amount=max_amount, currency=currency)
+                        max_amount=max_amount, currency=currency, risk=level.value, required_permission=needs)
         return self.get(cur.lastrowid)
 
     # ---------------------------------------------------------------- reads
@@ -89,6 +109,7 @@ class ApprovalManager:
             raise NotFoundError(f"approval {approval_id} not found")
         d = dict(r)
         d["consumed"] = bool(d["consumed"])
+        d["evidence"] = json.loads(d.get("evidence") or "[]")
         return Approval(**d)
 
     def list(self, status: Optional[ApprovalStatus] = None) -> list[Approval]:
@@ -121,9 +142,12 @@ class ApprovalManager:
         forged/expired principals and plain name strings are refused (and the refusal is audited)."""
         try:
             who = self._human(principal, Permission.APPROVE_REQUESTS)
+            ap = self.get(approval_id)
+            if ap.required_permission != Permission.APPROVE_REQUESTS.value:      # e.g. spend above the owner threshold
+                who = self._human(principal, Permission(ap.required_permission))
         except Exception as e:
-            self._audit(actor_name(principal) if isinstance(principal, (str, Principal)) else "unknown",
-                        "approval.decision_refused", approval_id, reason=str(e)[:200])
+            self._audit(principal if isinstance(principal, (str, Principal)) else "unknown",
+                        "approval.decision_refused", approval_id, result="denied", reason=str(e)[:200])
             raise
         self.expire_stale()
         ap = self.get(approval_id)

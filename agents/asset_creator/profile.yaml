@@ -27,3 +27,14 @@ permissions:
 - write_docs
 status: active
 version: 1.0.0
+capabilities:
+- asset-planning
+- naming-conventions
+- import-settings
+- asset-tracking
+required_context:
+- Art bible
+- Asset requests and specifications
+quality_requirements:
+- Assets follow naming conventions
+- Status never claims assets that do not exist

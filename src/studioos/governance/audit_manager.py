@@ -26,7 +26,10 @@ class AuditManager:
         self.identity = identity   # set so Principal actors can be marked verified
 
     def log(self, actor: Actor, action: str, entity_type: str = "", entity_id: str = "",
-            category: str = "system", details: Optional[dict[str, Any]] = None) -> AuditEntry:
+            category: str = "system", details: Optional[dict[str, Any]] = None,
+            project_id: Optional[int] = None, result: str = "success") -> AuditEntry:
+        if result not in ("success", "denied", "failure"):
+            raise ValueError("audit result must be success, denied or failure")
         payload = json.dumps(redact_obj(details or {}), default=str)
         name, verified = actor_name(actor), False
         atype = actor_type_of(name)
@@ -35,10 +38,10 @@ class AuditManager:
             verified = bool(self.identity and self.identity.is_valid(actor))
         with transaction(self.conn):
             cur = self.conn.execute(
-                """INSERT INTO audit_log (at,actor,actor_type,actor_verified,category,action,entity_type,entity_id,details)
-                   VALUES (?,?,?,?,?,?,?,?,?)""",
+                """INSERT INTO audit_log (at,actor,actor_type,actor_verified,category,action,entity_type,entity_id,
+                   details,project_id,result) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
                 (utcnow_iso(), redact(name), atype, int(verified), category, action,
-                 entity_type, str(entity_id), payload))
+                 entity_type, str(entity_id), payload, project_id, result))
         return self.get(cur.lastrowid)
 
     def get(self, entry_id: int) -> AuditEntry:
@@ -50,10 +53,12 @@ class AuditManager:
     def query(self, category: Optional[str] = None, actor: Optional[str] = None,
               actor_type: Optional[str] = None, entity_type: Optional[str] = None,
               entity_id: Optional[str] = None, action_prefix: Optional[str] = None,
-              since: Optional[str] = None, limit: int = 200) -> list[AuditEntry]:
+              since: Optional[str] = None, limit: int = 200, project_id: Optional[int] = None,
+              result: Optional[str] = None) -> list[AuditEntry]:
         clauses, args = [], []
         for col, val in (("category", category), ("actor", actor), ("actor_type", actor_type),
-                         ("entity_type", entity_type), ("entity_id", None if entity_id is None else str(entity_id))):
+                         ("entity_type", entity_type), ("entity_id", None if entity_id is None else str(entity_id)),
+                         ("project_id", project_id), ("result", result)):
             if val is not None:
                 clauses.append(f"{col}=?")
                 args.append(val)

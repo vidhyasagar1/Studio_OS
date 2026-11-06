@@ -1,0 +1,425 @@
+id: RPG_STUDIO_PIPELINE
+name: RPG/Adventure Studio Pipeline (stages A-J)
+version: 1.0.0
+description: 'Configurable PC/Steam RPG pipeline. Parameters: has_narrative (default true), has_audio (default true). Stage
+  J needs a human external_publish approval to start; StudioOS never publishes.'
+max_retries: 2
+stages:
+- id: a_market_research
+  name: A. Market research
+  agent: research_agent
+  description: A. Market research (Market research report).
+  deliverables:
+  - Market research report
+  acceptance_criteria:
+  - Market research report is complete, specific and reviewable
+  - Assumptions and open questions are listed
+  depends_on: []
+- id: a_competitor_analysis
+  name: A. Competitor and genre analysis
+  agent: research_agent
+  description: A. Competitor and genre analysis (Competitor and genre analysis).
+  deliverables:
+  - Competitor and genre analysis
+  acceptance_criteria:
+  - Competitor and genre analysis is complete, specific and reviewable
+  - Assumptions and open questions are listed
+  depends_on:
+  - a_market_research
+- id: a_reference_games
+  name: A. Reference games and platform requirements
+  agent: research_agent
+  description: A. Reference games and platform requirements (Reference games and Steam platform requirements).
+  deliverables:
+  - Reference games and Steam platform requirements
+  acceptance_criteria:
+  - Reference games and Steam platform requirements is complete, specific and reviewable
+  - Assumptions and open questions are listed
+  depends_on:
+  - a_market_research
+- id: a_audience
+  name: A. Audience definition
+  agent: marketing_agent
+  description: A. Audience definition (Audience definition).
+  deliverables:
+  - Audience definition
+  acceptance_criteria:
+  - Audience definition is complete, specific and reviewable
+  - Assumptions and open questions are listed
+  depends_on:
+  - a_competitor_analysis
+- id: b_game_vision
+  name: B. Game vision and creative direction
+  agent: creative_director
+  description: B. Game vision and creative direction (Game vision document).
+  deliverables:
+  - Game vision document
+  acceptance_criteria:
+  - Game vision document is complete, specific and reviewable
+  - Assumptions and open questions are listed
+  depends_on:
+  - a_audience
+  - a_reference_games
+- id: b_core_experience
+  name: B. Core experience and design pillars
+  agent: creative_director
+  description: B. Core experience and design pillars (Design pillars).
+  deliverables:
+  - Design pillars
+  acceptance_criteria:
+  - Design pillars is complete, specific and reviewable
+  - Assumptions and open questions are listed
+  depends_on:
+  - b_game_vision
+- id: b_visual_identity
+  name: B. Visual identity
+  agent: art_director
+  description: B. Visual identity (Visual identity guide).
+  deliverables:
+  - Visual identity guide
+  acceptance_criteria:
+  - Visual identity guide is complete, specific and reviewable
+  - Assumptions and open questions are listed
+  depends_on:
+  - b_game_vision
+- id: c_gdd
+  name: C. Game design document
+  agent: game_designer
+  description: C. Game design document (Game design document).
+  deliverables:
+  - Game design document
+  acceptance_criteria:
+  - Game design document is complete, specific and reviewable
+  - Assumptions and open questions are listed
+  depends_on:
+  - b_core_experience
+- id: c_core_loop
+  name: C. Core gameplay loop and combat
+  agent: game_designer
+  description: C. Core gameplay loop and combat (Core loop and combat design).
+  deliverables:
+  - Core loop and combat design
+  acceptance_criteria:
+  - Core loop and combat design is complete, specific and reviewable
+  - Assumptions and open questions are listed
+  depends_on:
+  - c_gdd
+- id: c_progression
+  name: C. Progression, economy and inventory
+  agent: game_designer
+  description: C. Progression, economy and inventory (Progression and economy design).
+  deliverables:
+  - Progression and economy design
+  acceptance_criteria:
+  - Progression and economy design is complete, specific and reviewable
+  - Assumptions and open questions are listed
+  depends_on:
+  - c_gdd
+- id: c_systems
+  name: C. Player, NPC, quest systems and save/load
+  agent: game_designer
+  description: C. Player, NPC, quest systems and save/load (Systems design (player, NPC, quests, save/load)).
+  deliverables:
+  - Systems design (player, NPC, quests, save/load)
+  acceptance_criteria:
+  - Systems design (player, NPC, quests, save/load) is complete, specific and reviewable
+  - Assumptions and open questions are listed
+  depends_on:
+  - c_gdd
+- id: d_story
+  name: D. Main storyline and characters
+  agent: narrative_designer
+  description: D. Main storyline and characters (Story outline and character specifications).
+  deliverables:
+  - Story outline and character specifications
+  acceptance_criteria:
+  - Story outline and character specifications is complete, specific and reviewable
+  - Assumptions and open questions are listed
+  depends_on:
+  - c_gdd
+  run_if:
+    param: has_narrative
+    equals: true
+    default: true
+- id: d_world
+  name: D. World, factions, locations and lore
+  agent: worldbuilding_agent
+  description: D. World, factions, locations and lore (World bible).
+  deliverables:
+  - World bible
+  acceptance_criteria:
+  - World bible is complete, specific and reviewable
+  - Assumptions and open questions are listed
+  depends_on:
+  - c_gdd
+  run_if:
+    param: has_narrative
+    equals: true
+    default: true
+- id: d_quests
+  name: D. Quests and dialogue
+  agent: narrative_designer
+  description: D. Quests and dialogue (Quest and dialogue specifications).
+  deliverables:
+  - Quest and dialogue specifications
+  acceptance_criteria:
+  - Quest and dialogue specifications is complete, specific and reviewable
+  - Assumptions and open questions are listed
+  depends_on:
+  - d_story
+  - d_world
+  run_if:
+    param: has_narrative
+    equals: true
+    default: true
+- id: d_consistency
+  name: D. World consistency review
+  agent: worldbuilding_agent
+  description: D. World consistency review (Consistency review).
+  deliverables:
+  - Consistency review
+  acceptance_criteria:
+  - Consistency review is complete, specific and reviewable
+  - Assumptions and open questions are listed
+  depends_on:
+  - d_quests
+  run_if:
+    param: has_narrative
+    equals: true
+    default: true
+- id: e_architecture
+  name: E. Engine and code architecture
+  agent: technical_director
+  description: E. Engine and code architecture (Technical design document).
+  deliverables:
+  - Technical design document
+  acceptance_criteria:
+  - Technical design document is complete, specific and reviewable
+  - Assumptions and open questions are listed
+  depends_on:
+  - c_core_loop
+  - c_systems
+- id: e_data_perf
+  name: E. Data models, performance targets, build targets
+  agent: technical_director
+  description: E. Data models, performance targets, build targets (Data model and performance targets).
+  deliverables:
+  - Data model and performance targets
+  acceptance_criteria:
+  - Data model and performance targets is complete, specific and reviewable
+  - Assumptions and open questions are listed
+  depends_on:
+  - e_architecture
+- id: e_risks
+  name: E. Technical risks
+  agent: technical_director
+  description: E. Technical risks (Technical risk register).
+  deliverables:
+  - Technical risk register
+  acceptance_criteria:
+  - Technical risk register is complete, specific and reviewable
+  - Assumptions and open questions are listed
+  depends_on:
+  - e_architecture
+- id: f_milestones
+  name: F. Milestones and task plan
+  agent: ceo_studio_director
+  description: F. Milestones and task plan (Production plan with milestones).
+  deliverables:
+  - Production plan with milestones
+  acceptance_criteria:
+  - Production plan with milestones is complete, specific and reviewable
+  - Assumptions and open questions are listed
+  depends_on:
+  - e_data_perf
+  - c_progression
+  - b_visual_identity
+- id: f_asset_reqs
+  name: F. Asset requirements
+  agent: asset_creator
+  description: F. Asset requirements (Asset requirements list).
+  deliverables:
+  - Asset requirements list
+  acceptance_criteria:
+  - Asset requirements list is complete, specific and reviewable
+  - Assumptions and open questions are listed
+  depends_on:
+  - f_milestones
+- id: f_audio_reqs
+  name: F. Audio requirements
+  agent: audio_designer
+  description: F. Audio requirements (Audio requirements).
+  deliverables:
+  - Audio requirements
+  acceptance_criteria:
+  - Audio requirements is complete, specific and reviewable
+  - Assumptions and open questions are listed
+  depends_on:
+  - f_milestones
+  run_if:
+    param: has_audio
+    equals: true
+    default: true
+- id: f_impl_plan
+  name: F. Implementation plan
+  agent: unity_programmer
+  description: F. Implementation plan (Implementation plan and C# code proposals).
+  deliverables:
+  - Implementation plan and C# code proposals
+  acceptance_criteria:
+  - Implementation plan and C# code proposals is complete, specific and reviewable
+  - Assumptions and open questions are listed
+  depends_on:
+  - e_architecture
+  - f_milestones
+- id: f_qa_strategy
+  name: F. QA strategy and budget proposal
+  agent: qa_engineer
+  description: F. QA strategy and budget proposal (QA strategy).
+  deliverables:
+  - QA strategy
+  acceptance_criteria:
+  - QA strategy is complete, specific and reviewable
+  - Assumptions and open questions are listed
+  depends_on:
+  - f_milestones
+- id: g_programming
+  name: G. Programming and integration
+  agent: unity_programmer
+  description: G. Programming and integration (C# code proposal (review before use)).
+  deliverables:
+  - C# code proposal (review before use)
+  acceptance_criteria:
+  - C# code proposal (review before use) is complete, specific and reviewable
+  - Assumptions and open questions are listed
+  depends_on:
+  - f_impl_plan
+- id: g_art
+  name: G. Art and animation production
+  agent: asset_creator
+  description: G. Art and animation production (Art production status).
+  deliverables:
+  - Art production status
+  acceptance_criteria:
+  - Art production status is complete, specific and reviewable
+  - Assumptions and open questions are listed
+  depends_on:
+  - f_asset_reqs
+- id: g_audio
+  name: G. Audio production
+  agent: audio_designer
+  description: G. Audio production (Audio production status).
+  deliverables:
+  - Audio production status
+  acceptance_criteria:
+  - Audio production status is complete, specific and reviewable
+  - Assumptions and open questions are listed
+  depends_on:
+  - f_audio_reqs
+  run_if:
+    param: has_audio
+    equals: true
+    default: true
+- id: g_content
+  name: G. Level design and content implementation
+  agent: game_designer
+  description: G. Level design and content implementation (Content implementation notes).
+  deliverables:
+  - Content implementation notes
+  acceptance_criteria:
+  - Content implementation notes is complete, specific and reviewable
+  - Assumptions and open questions are listed
+  depends_on:
+  - g_programming
+  - g_art
+- id: h_functional
+  name: H. Functional and regression testing
+  agent: qa_engineer
+  description: 'H. Functional and regression testing (QA report: functional and regression).'
+  deliverables:
+  - 'QA report: functional and regression'
+  acceptance_criteria:
+  - 'QA report: functional and regression is complete, specific and reviewable'
+  - Assumptions and open questions are listed
+  depends_on:
+  - g_content
+- id: h_perf_compat
+  name: H. Performance and compatibility testing
+  agent: qa_engineer
+  description: 'H. Performance and compatibility testing (QA report: performance and compatibility).'
+  deliverables:
+  - 'QA report: performance and compatibility'
+  acceptance_criteria:
+  - 'QA report: performance and compatibility is complete, specific and reviewable'
+  - Assumptions and open questions are listed
+  depends_on:
+  - g_content
+- id: h_build_validation
+  name: H. Build validation
+  agent: qa_engineer
+  description: H. Build validation (Build validation report).
+  deliverables:
+  - Build validation report
+  acceptance_criteria:
+  - Build validation report is complete, specific and reviewable
+  - Assumptions and open questions are listed
+  depends_on:
+  - h_functional
+  - h_perf_compat
+- id: i_release_checklist
+  name: I. Release checklist and compliance review
+  agent: release_manager
+  description: I. Release checklist and compliance review (Release checklist).
+  deliverables:
+  - Release checklist
+  acceptance_criteria:
+  - Release checklist is complete, specific and reviewable
+  - Assumptions and open questions are listed
+  depends_on:
+  - h_build_validation
+- id: i_store_assets
+  name: I. Store page, screenshots and trailer checklist
+  agent: marketing_agent
+  description: I. Store page, screenshots and trailer checklist (Store asset checklist).
+  deliverables:
+  - Store asset checklist
+  acceptance_criteria:
+  - Store asset checklist is complete, specific and reviewable
+  - Assumptions and open questions are listed
+  depends_on:
+  - i_release_checklist
+- id: i_pricing_loc
+  name: I. Pricing proposal and localization status
+  agent: marketing_agent
+  description: I. Pricing proposal and localization status (Pricing proposal and localization status).
+  deliverables:
+  - Pricing proposal and localization status
+  acceptance_criteria:
+  - Pricing proposal and localization status is complete, specific and reviewable
+  - Assumptions and open questions are listed
+  depends_on:
+  - i_release_checklist
+- id: j_rc_review
+  name: J. Release candidate review and publishing readiness
+  agent: release_manager
+  description: J. Release candidate review and publishing readiness (Release candidate review).
+  deliverables:
+  - Release candidate review
+  acceptance_criteria:
+  - Release candidate review is complete, specific and reviewable
+  - Assumptions and open questions are listed
+  depends_on:
+  - i_store_assets
+  - i_pricing_loc
+  approval_category: external_publish
+- id: j_post_release
+  name: J. Post-release monitoring plan
+  agent: release_manager
+  description: J. Post-release monitoring plan (Post-release monitoring plan).
+  deliverables:
+  - Post-release monitoring plan
+  acceptance_criteria:
+  - Post-release monitoring plan is complete, specific and reviewable
+  - Assumptions and open questions are listed
+  depends_on:
+  - j_rc_review

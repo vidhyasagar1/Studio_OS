@@ -30,3 +30,15 @@ permissions:
 - write_docs
 status: active
 version: 1.0.0
+capabilities:
+- objective-breakdown
+- task-planning
+- progress-monitoring
+- escalation
+required_context:
+- Project objective
+- Current task and workflow state
+- Pending approvals and budget summary
+quality_requirements:
+- Plans name an owner and dependencies for every task
+- Status separates planned from executed work

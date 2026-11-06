@@ -1,41 +1,48 @@
 import streamlit as st
 
-from ..components.ui import demo_notice, table
+from ..components.ui import current_principal, demo_notice, md_escape, table, visible_projects
 
 
 def render(o) -> None:
-    st.header("Studio Overview")
+    ov = o.insights.overview(current_principal(o))
+    st.header(md_escape(ov["studio_name"]))
+    st.caption("Studio overview. Every figure is computed from stored records; nothing is estimated or invented.")
     demo_notice(o)
-    rep = o.reports.studio_report()
+
     c = st.columns(6)
-    c[0].metric("Agents (active/registered)", f"{rep['agents']['active']}/{rep['agents']['registered']}")
-    c[1].metric("Projects", rep["projects"])
-    open_tasks = sum(v for k, v in rep["tasks_by_status"].items() if k not in ("completed", "cancelled"))
-    c[2].metric("Open tasks", open_tasks)
-    c[3].metric("Pending approvals", rep["pending_approvals"])
-    c[4].metric("Workflow runs", rep["workflow_runs"])
-    c[5].metric("Audit entries", rep["audit_entries"])
+    c[0].metric("Active projects", len(ov["active_projects"]))
+    c[1].metric("Total tasks", ov["total_tasks"])
+    c[2].metric("Completed", ov["completed_tasks"])
+    c[3].metric("Blocked", ov["blocked_tasks"])
+    c[4].metric("Pending approvals", ov["pending_approvals"])
+    b = ov["budget"]
+    c[5].metric("Budget utilization", "n/a" if b["utilization_pct"] is None else f"{b['utilization_pct']}%",
+                help="(actual + reserved) / approved budget across projects. n/a until a budget is approved.")
+
+    st.subheader("Production warnings")
+    if ov["warnings"]:
+        for w in ov["warnings"]:
+            {"high": st.error, "medium": st.warning}.get(w["level"], st.info)(md_escape(w["text"], 400))
+    else:
+        st.success("No warnings.")
+
+    st.subheader("Project health")
+    rows = [{"project": f"#{p.id} {p.name}", "health": ov["health"][p.id]["health"],
+             "tasks": ov["health"][p.id]["total"], "completed": ov["health"][p.id]["completed"],
+             "blocked": ov["health"][p.id]["blocked"], "why": "; ".join(ov["health"][p.id]["reasons"]) or "-"}
+            for p in visible_projects(o)]
+    table(rows, "No projects yet. Create one on the Projects page.")
 
     left, right = st.columns(2)
     with left:
-        st.subheader("Tasks by status")
-        if any(rep["tasks_by_status"].values()):
-            st.bar_chart({k: v for k, v in rep["tasks_by_status"].items() if v})
-        else:
-            st.caption("No tasks yet.")
+        st.subheader("Recent decisions")
+        table(ov["recent_decisions"], "No approval decisions yet.")
     with right:
-        st.subheader("Execution lifecycle")
-        ex = rep["executions"]
-        st.caption("Scheduled, executed, AI-completed and verified are separate facts. "
-                   "Registering an agent does not run anything.")
-        table([{"stage": k.replace("_", " "), "count": v} for k, v in ex.items()])
-
-    st.subheader("Next actions")
+        st.subheader("Recent audit events")
+        table([{"at": e.at, "actor": e.actor, "verified": bool(e.actor_verified), "action": e.action,
+                "result": e.result, "project": e.project_id} for e in ov["recent_audit"]],
+              "No activity recorded yet.")
     nxt = o.scheduler.next_actions(limit=8)
+    st.subheader("Next actions")
     table([{"task": t.id, "title": t.title, "status": t.status.value, "priority": t.priority.value,
             "agent": t.assignee_agent_id, "due": t.due_date} for t in nxt], "No actionable tasks.")
-
-    st.subheader("Recent activity")
-    table([{"at": e.at, "actor": e.actor, "type": e.actor_type, "action": e.action,
-            "entity": f"{e.entity_type}:{e.entity_id}"} for e in o.audit.recent(15)],
-          "No activity recorded yet.")

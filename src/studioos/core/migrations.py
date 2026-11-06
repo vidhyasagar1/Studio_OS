@@ -41,20 +41,38 @@ def pending(conn: sqlite3.Connection, directory: Path = MIGRATIONS_DIR) -> list[
     return [f for f in discover(directory) if f.stem not in done]
 
 
+FK_OFF_MARKER = "-- migration: foreign_keys=off"
+
+
 def migrate(conn: sqlite3.Connection, directory: Path = MIGRATIONS_DIR) -> list[str]:
-    """Apply pending migrations in order; each is all-or-nothing. Returns applied versions."""
+    """Apply pending migrations in order; each is all-or-nothing. Returns applied versions.
+
+    A migration whose first line is `-- migration: foreign_keys=off` runs with foreign keys disabled (needed to
+    rebuild tables SQLite cannot ALTER). It is committed only if `PRAGMA foreign_key_check` finds no violations.
+    """
     applied = []
     for f in pending(conn, directory):
         sql = f.read_text(encoding="utf-8")
-        script = (f"BEGIN IMMEDIATE;\n{sql}\n"
-                  f"INSERT INTO schema_migrations (version, applied_at) "
-                  f"VALUES ('{f.stem}', '{utcnow_iso()}');\nCOMMIT;")
+        fk_off = sql.lstrip().startswith(FK_OFF_MARKER)
+        record = (f"INSERT INTO schema_migrations (version, applied_at) "
+                  f"VALUES ('{f.stem}', '{utcnow_iso()}');\n")
+        script = f"BEGIN IMMEDIATE;\n{sql}\n{record}" + ("" if fk_off else "COMMIT;")
         try:
+            if fk_off:
+                conn.execute("PRAGMA foreign_keys=OFF")
             conn.executescript(script)
+            if fk_off:
+                bad = conn.execute("PRAGMA foreign_key_check").fetchall()
+                if bad:
+                    raise StudioOSError(f"{len(bad)} foreign key violation(s) after rebuild")
+                conn.execute("COMMIT")
         except Exception as e:
             if conn.in_transaction:
                 conn.execute("ROLLBACK")
             raise StudioOSError(f"migration {f.name} failed: {e}") from e
+        finally:
+            if fk_off:
+                conn.execute("PRAGMA foreign_keys=ON")
         conn.execute(f"PRAGMA user_version={int(f.stem[:3])}")
         applied.append(f.stem)
     return applied

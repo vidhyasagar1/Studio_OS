@@ -1,0 +1,238 @@
+"""Per-project authorization: explicit membership with five roles, separate from global studio roles.
+
+* 'open' projects keep legacy behaviour (global permissions only). 'members' projects require membership.
+* A global permission is ALWAYS still required by the calling service; membership adds a project-level capability check.
+* Global studio ownership is administration only: a studio owner may administer membership and access mode of any project
+  but gains no operate/review/execute rights on a members-only project unless they are a member.
+* Agents never have membership: in a members-only project an agent may only 'view'/'contribute' while it has an open task
+  assigned in that project. System principals (scheduler, director) are trusted infrastructure.
+"""
+from __future__ import annotations
+
+import sqlite3
+from typing import Optional
+
+from pydantic import BaseModel
+
+from ..core.database import transaction, utcnow_iso
+from ..core.exceptions import ConflictError, NotFoundError, PermissionDenied, ValidationFailed
+from ..core.identity import Permission, PrincipalType
+
+ROLES = ("owner", "admin", "operator", "reviewer", "viewer")
+CAPABILITIES = ("view", "contribute", "operate", "execute", "review", "admin", "own")
+ROLE_CAPS: dict[str, frozenset[str]] = {
+    "viewer": frozenset({"view"}),
+    "reviewer": frozenset({"view", "review"}),
+    "operator": frozenset({"view", "contribute", "operate", "execute"}),
+    "admin": frozenset({"view", "contribute", "operate", "execute", "review", "admin"}),
+    "owner": frozenset(CAPABILITIES),
+}
+GRANTABLE_BY_ADMIN = {"viewer", "reviewer", "operator"}      # admins cannot create admins/owners; owners can
+AGENT_CAPS = frozenset({"view", "contribute"})
+
+
+class Member(BaseModel):
+    id: int
+    project_id: int
+    operator: str
+    role: str
+    added_by: str
+    added_at: str
+
+
+class ProjectAccess:
+    def __init__(self, conn: sqlite3.Connection, identity, audit=None):
+        self.conn, self.identity, self.audit = conn, identity, audit
+
+    # ----------------------------------------------------------------- reads
+    def access_mode(self, project_id: int) -> str:
+        r = self.conn.execute("SELECT access_mode FROM projects WHERE id=?", (project_id,)).fetchone()
+        if r is None:
+            raise NotFoundError(f"project {project_id} not found")
+        return r[0]
+
+    def members(self, project_id: int) -> list[Member]:
+        return [Member(**dict(r)) for r in self.conn.execute(
+            "SELECT * FROM project_members WHERE project_id=? ORDER BY id", (project_id,))]
+
+    def role_of(self, project_id: int, operator: str) -> Optional[str]:
+        r = self.conn.execute("SELECT role FROM project_members WHERE project_id=? AND operator=?",
+                              (project_id, operator)).fetchone()
+        return r[0] if r else None
+
+    def history(self, project_id: int) -> list[dict]:
+        return [dict(r) for r in self.conn.execute(
+            "SELECT * FROM project_member_events WHERE project_id=? ORDER BY id", (project_id,))]
+
+    # ---------------------------------------------------------- authorization
+    def check(self, principal, project_id: int, capability: str) -> Optional[str]:
+        """None if allowed, else the reason. Never raises for a denial (authentication failures are denials too)."""
+        if capability not in CAPABILITIES:
+            return f"unknown capability '{capability}'"
+        try:
+            p = self.identity.verify(principal)
+        except PermissionDenied as e:             # includes AuthenticationError
+            return str(e)
+        if p.type is PrincipalType.SYSTEM:
+            return None
+        mode = self.access_mode(project_id)
+        if p.type is PrincipalType.AGENT:
+            if capability not in AGENT_CAPS:
+                return f"agents cannot '{capability}' project resources"
+            if mode == "open":
+                return None
+            agent_id = p.id.split(":", 1)[-1]
+            n = self.conn.execute(
+                "SELECT COUNT(*) FROM tasks WHERE project_id=? AND assignee_agent_id=? AND archived_at IS NULL "
+                "AND status NOT IN ('completed','cancelled')", (project_id, agent_id)).fetchone()[0]
+            return None if n else f"agent '{agent_id}' has no open task in project {project_id}"
+        # human
+        if capability == "admin" and p.role == "owner":
+            return None                           # studio administration: may administer membership of any project
+        if mode == "open":
+            return None
+        role = self.role_of(project_id, p.id)
+        if role is None:
+            return f"'{p.id}' is not a member of project {project_id}"
+        if capability not in ROLE_CAPS[role]:
+            return f"project role '{role}' lacks '{capability}'"
+        return None
+
+    def require(self, principal, project_id: int, capability: str):
+        why = self.check(principal, project_id, capability)
+        if why is not None:
+            if self.audit:
+                self.audit.log(principal if not isinstance(principal, str) else "unknown", "project.access_denied",
+                               "project", str(project_id), category="security", project_id=project_id, result="denied",
+                               details={"capability": capability, "reason": why})
+            raise PermissionDenied(why)
+        return self.identity.verify(principal)
+
+    def visible_project_ids(self, principal, all_ids: list[int]) -> list[int]:
+        """Projects the caller may at least view. Signed-out callers (None) see only 'open' projects."""
+        out = []
+        for pid in all_ids:
+            if principal is None:
+                if self.access_mode(pid) == "open":
+                    out.append(pid)
+            elif self.check(principal, pid, "view") is None:
+                out.append(pid)
+        return out
+
+    # ------------------------------------------------------------ membership
+    def _event(self, project_id, operator, action, role_from, role_to, actor) -> None:
+        self.conn.execute(
+            "INSERT INTO project_member_events (project_id,operator,action,role_from,role_to,actor,at) VALUES (?,?,?,?,?,?,?)",
+            (project_id, operator, action, role_from, role_to, actor, utcnow_iso()))
+
+    def _owner_count(self, project_id: int, excluding: Optional[str] = None) -> int:
+        return self.conn.execute(
+            "SELECT COUNT(*) FROM project_members WHERE project_id=? AND role='owner' AND operator<>?",
+            (project_id, excluding or "")).fetchone()[0]
+
+    def _authorize_grant(self, principal, project_id: int, role: str):
+        """Admins may grant viewer/reviewer/operator; granting or removing admin/owner needs a project owner (or the
+        global studio owner acting as administrator). Returns the verified human."""
+        p = self.identity.require_human(principal, Permission.OPERATE)
+        self.require(p, project_id, "admin")
+        if role not in GRANTABLE_BY_ADMIN and p.role != "owner" and self.role_of(project_id, p.id) != "owner":
+            self._deny(p, project_id, f"granting '{role}' needs a project owner")
+        return p
+
+    def _deny(self, p, project_id, why):
+        if self.audit:
+            self.audit.log(p, "project.membership_denied", "project", str(project_id), category="security",
+                           project_id=project_id, result="denied", details={"reason": why})
+        raise PermissionDenied(why)
+
+    def _active_operator(self, name: str) -> None:
+        if self.conn.execute("SELECT 1 FROM operators WHERE name=? AND active=1", (name,)).fetchone() is None:
+            raise NotFoundError(f"active operator '{name}' not found")
+
+    def add_member(self, project_id: int, operator: str, role: str, principal) -> Member:
+        if role not in ROLES:
+            raise ValidationFailed(f"role must be one of {ROLES}")
+        self.access_mode(project_id)
+        p = self._authorize_grant(principal, project_id, role)
+        self._active_operator(operator)
+        try:
+            with transaction(self.conn):
+                self.conn.execute("INSERT INTO project_members (project_id,operator,role,added_by,added_at) VALUES (?,?,?,?,?)",
+                                  (project_id, operator, role, p.id, utcnow_iso()))
+                self._event(project_id, operator, "added", None, role, p.id)
+                if self.audit:
+                    self.audit.log(p, "project.member_added", "project", str(project_id), category="governance",
+                                   project_id=project_id, details={"operator": operator, "role": role})
+        except sqlite3.IntegrityError:
+            raise ConflictError(f"'{operator}' is already a member; change their role instead") from None
+        return next(m for m in self.members(project_id) if m.operator == operator)
+
+    def set_role(self, project_id: int, operator: str, role: str, principal) -> Member:
+        if role not in ROLES:
+            raise ValidationFailed(f"role must be one of {ROLES}")
+        current = self.role_of(project_id, operator)
+        if current is None:
+            raise NotFoundError(f"'{operator}' is not a member of project {project_id}")
+        p = self._authorize_grant(principal, project_id, role)
+        if current not in GRANTABLE_BY_ADMIN and p.role != "owner" and self.role_of(project_id, p.id) != "owner":
+            self._deny(p, project_id, f"changing an '{current}' needs a project owner")
+        if current == "owner" and role != "owner" and self._owner_count(project_id, operator) == 0:
+            raise ValidationFailed("a project must keep at least one owner")
+        with transaction(self.conn):
+            self.conn.execute("UPDATE project_members SET role=? WHERE project_id=? AND operator=?", (role, project_id, operator))
+            self._event(project_id, operator, "role_changed", current, role, p.id)
+            if self.audit:
+                self.audit.log(p, "project.member_role_changed", "project", str(project_id), category="governance",
+                               project_id=project_id, details={"operator": operator, "from": current, "to": role})
+        return next(m for m in self.members(project_id) if m.operator == operator)
+
+    def remove_member(self, project_id: int, operator: str, principal) -> None:
+        current = self.role_of(project_id, operator)
+        if current is None:
+            raise NotFoundError(f"'{operator}' is not a member of project {project_id}")
+        p = self._authorize_grant(principal, project_id, current)
+        if current == "owner" and self._owner_count(project_id, operator) == 0:
+            raise ValidationFailed("a project must keep at least one owner")
+        with transaction(self.conn):
+            self.conn.execute("DELETE FROM project_members WHERE project_id=? AND operator=?", (project_id, operator))
+            self._event(project_id, operator, "removed", current, None, p.id)
+            if self.audit:
+                self.audit.log(p, "project.member_removed", "project", str(project_id), category="governance",
+                               project_id=project_id, details={"operator": operator, "role": current})
+
+    def bootstrap(self, project_id: int, principal) -> None:
+        """First-time setup of a project created by `principal`: members-only, creator is the project owner. Refuses
+        projects that already have members or are not 'open' (so it cannot be used to seize an existing project)."""
+        p = self.identity.require_human(principal, Permission.OPERATE)
+        if self.members(project_id) or self.access_mode(project_id) != "open":
+            raise PermissionDenied("project is already configured; use the membership operations")
+        with transaction(self.conn):
+            self.conn.execute("UPDATE projects SET access_mode='members' WHERE id=?", (project_id,))
+            self.conn.execute("INSERT INTO project_members (project_id,operator,role,added_by,added_at) VALUES (?,?,?,?,?)",
+                              (project_id, p.id, "owner", p.id, utcnow_iso()))
+            self._event(project_id, p.id, "added", None, "owner", p.id)
+            self._event(project_id, "*", "access_mode_changed", "open", "members", p.id)
+            if self.audit:
+                self.audit.log(p, "project.access_mode_changed", "project", str(project_id), category="governance",
+                               project_id=project_id, details={"from": "open", "to": "members", "bootstrap": True})
+
+    def set_access_mode(self, project_id: int, mode: str, principal) -> str:
+        """Switch between 'open' and 'members'. Needs a project owner (or the global studio owner). Switching to
+        'members' makes the caller an owner if the project has none, so nobody is locked out."""
+        if mode not in ("open", "members"):
+            raise ValidationFailed("mode must be 'open' or 'members'")
+        p = self.identity.require_human(principal, Permission.OPERATE)
+        if p.role != "owner" and self.role_of(project_id, p.id) != "owner":
+            self._deny(p, project_id, "changing the access mode needs a project owner or the studio owner")
+        old = self.access_mode(project_id)
+        with transaction(self.conn):
+            self.conn.execute("UPDATE projects SET access_mode=? WHERE id=?", (mode, project_id))
+            if mode == "members" and self._owner_count(project_id) == 0:
+                self.conn.execute("INSERT OR REPLACE INTO project_members (project_id,operator,role,added_by,added_at) "
+                                  "VALUES (?,?,?,?,?)", (project_id, p.id, "owner", p.id, utcnow_iso()))
+                self._event(project_id, p.id, "added", None, "owner", p.id)
+            self._event(project_id, "*", "access_mode_changed", old, mode, p.id)
+            if self.audit:
+                self.audit.log(p, "project.access_mode_changed", "project", str(project_id), category="governance",
+                               project_id=project_id, details={"from": old, "to": mode})
+        return mode

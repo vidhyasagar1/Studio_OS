@@ -13,12 +13,19 @@ def render(o) -> None:
     if project is None:
         return
     s = o.budget.summary(project.id)
-    c = st.columns(4)
+    c = st.columns(6)
     cur = s.currency or o.settings.default_currency
     c[0].metric("Approved", "not set" if s.approved is None else f"{s.approved:,.2f} {cur}")
-    c[1].metric("Planned", f"{s.planned:,.2f}")
-    c[2].metric("Actual", f"{s.actual:,.2f}")
-    c[3].metric("Remaining", "-" if s.remaining is None else f"{s.remaining:,.2f}")
+    c[1].metric("Allocated to categories", f"{s.allocated:,.2f}")
+    c[2].metric("Planned (proposed)", f"{s.planned:,.2f}")
+    c[3].metric("Committed (reserved)", f"{s.reserved:,.2f}")
+    c[4].metric("Actual", f"{s.actual:,.2f}")
+    c[5].metric("Remaining", "-" if s.remaining is None else f"{s.remaining:,.2f}")
+    st.caption("Planned = a proposal. Committed = approved and reserved. Actual = spent, with reference and approval.")
+    pend = [a for a in o.approvals.pending() if a.project_id == project.id
+            and a.category.value in ("purchase", "paid_subscription", "budget_change")]
+    if pend:
+        st.write(f"**Pending expenditure approvals:** {len(pend)} (decide them in the Approval Center)")
     if s.over_budget:
         st.error("Actual spend exceeds the approved budget.")
     if s.planned_exceeds_approved:

@@ -1,9 +1,22 @@
-"""Central governance policy: which actions are gated, protected branches, git classification."""
+"""Central policy: ONE place that decides whether a sensitive action is allowed.
+
+`evaluate(domain, action, ...)` returns a `PolicyDecision`; `enforce(...)` raises `PermissionDenied` on denial and
+audits the outcome. **Default deny**: an unconfigured (domain, action) pair is refused. Rules are explicit methods
+below so each is readable and testable.
+
+Domains: agent, project, data, task, spending, budget, provider, filesystem, git, unity, publishing, external.
+Rules that gate features which do not exist yet (publishing, external API / data transfer / communication) deny
+unconditionally and say so - an approval alone never enables a feature that has no implementation.
+"""
 from __future__ import annotations
 
-from typing import Optional
+from dataclasses import dataclass
+from typing import Any, Optional
 
-from ..core.models import ActionCategory
+from ..core.exceptions import (ApprovalRequired, AuthenticationError, NotFoundError, PermissionDenied,
+                               StudioOSError)
+from ..core.identity import Permission, Principal, PrincipalType
+from ..core.models import ActionCategory, AgentState, ProviderStatus
 
 PROTECTED_BRANCHES = frozenset({"main", "master", "production"})
 
@@ -14,6 +27,10 @@ POLICY_TABLE = {
     ActionCategory.DESTRUCTIVE_OP: "Deleting or irreversibly changing data or files",
     ActionCategory.PRODUCTION_RELEASE: "Shipping a production release",
     ActionCategory.PROTECTED_GIT_OPERATION: "Changing a protected Git branch",
+    ActionCategory.BUDGET_CHANGE: "Revising an approved project budget",
+    ActionCategory.EXTERNAL_API_ACTIVATION: "Activating an external AI/API provider",
+    ActionCategory.EXTERNAL_DATA_TRANSFER: "Sending project data to an external service",
+    ActionCategory.EXTERNAL_COMMUNICATION: "Sending communications outside the studio",
 }
 
 _GIT_READ_ONLY = frozenset({"status", "log", "diff", "show", "rev-parse", "ls-files", "describe",
@@ -21,12 +38,287 @@ _GIT_READ_ONLY = frozenset({"status", "log", "diff", "show", "rev-parse", "ls-fi
 _GIT_MUTATING = frozenset({"commit", "merge", "rebase", "reset", "push", "tag", "cherry-pick",
                            "revert", "pull", "checkout", "switch", "am", "apply", "stash"})
 _GIT_DESTRUCTIVE_FLAGS = {"--force", "-f", "--force-with-lease", "--hard", "-D", "--delete", "-d"}
+AUDITED_WHEN_ALLOWED = {"spending", "budget", "provider", "publishing", "external", "git", "unity", "release",
+                        "production", "filesystem", "project", "data"}
+# Project capability each policy rule needs on top of its own checks (see governance/project_access.py).
+PROJECT_CAPS = {
+    ("agent", "execute_task"): "execute", ("project", "modify"): "operate", ("spending", "record"): "operate",
+    ("spending", "reserve"): "operate", ("budget", "change"): "review", ("unity", "record_build"): "operate",
+    ("unity", "register"): "operate", ("unity", "inspect"): "operate", ("unity", "asset_update"): "contribute",
+    ("unity", "execute"): "execute", ("release", "prepare"): "operate", ("release", "mark_candidate"): "operate",
+    ("data", "read_memory"): "view",
+}
+MUTATING_CAPS = {"contribute", "operate", "execute"}
+
+
+@dataclass(frozen=True)
+class PolicyDecision:
+    allowed: bool
+    reason: str
+    rule: str
+    requires_approval: Optional[ActionCategory] = None
+
+
+def allow(rule: str, reason: str = "allowed") -> PolicyDecision:
+    return PolicyDecision(True, reason, rule)
+
+
+def deny(rule: str, reason: str, requires: Optional[ActionCategory] = None) -> PolicyDecision:
+    return PolicyDecision(False, reason, rule, requires)
 
 
 class PolicyManager:
-    def __init__(self, approvals):
-        self.approvals = approvals
+    def __init__(self, approvals, audit=None, identity=None, agents=None, tasks=None, settings=None, fs=None):
+        self.approvals, self.audit, self.identity = approvals, audit, identity
+        self.agents, self.tasks, self.settings, self.fs = agents, tasks, settings, fs
+        self.access = None            # ProjectAccess, injected by the orchestrator
+        self._rules = {
+            ("agent", "execute_task"): self._agent_execute_task,
+            ("project", "modify"): self._project_modify,
+            ("data", "read_memory"): self._data_read_memory,
+            ("task", "schedule"): self._task_schedule,
+            ("spending", "record"): self._spending,
+            ("spending", "reserve"): self._spending,
+            ("budget", "change"): self._budget_change,
+            ("provider", "use"): self._provider_use,
+            ("filesystem", "read"): self._filesystem,
+            ("git", "operate"): self._git_operate,
+            ("unity", "record_build"): self._unity_record_build,
+            ("unity", "execute"): self._unity_execute,
+            ("unity", "register"): self._unity_human_op,
+            ("unity", "inspect"): self._unity_human_op,
+            ("unity", "asset_update"): self._unity_asset_update,
+            ("release", "prepare"): self._release_prepare,
+            ("release", "mark_candidate"): self._release_prepare,
+            ("production", "view"): self._production("view"),
+            ("production", "contribute"): self._production("contribute"),
+            ("production", "operate"): self._production("operate"),
+            ("production", "review"): self._production("review"),
+            ("production", "execute"): self._production("execute"),
+            ("production", "admin"): self._production("admin"),
+            ("publishing", "publish"): self._publishing,
+            ("external", "activate_api"): self._external_not_implemented(ActionCategory.EXTERNAL_API_ACTIVATION),
+            ("external", "transfer_data"): self._external_not_implemented(ActionCategory.EXTERNAL_DATA_TRANSFER),
+            ("external", "communicate"): self._external_not_implemented(ActionCategory.EXTERNAL_COMMUNICATION),
+        }
 
+    # ------------------------------------------------------------ evaluation
+    def evaluate(self, domain: str, action: str, *, principal: Any = None, project_id: Optional[int] = None,
+                 resource: str = "", attrs: Optional[dict] = None) -> PolicyDecision:
+        rule = self._rules.get((domain, action))
+        if rule is None:
+            return deny("default_deny", f"no policy is configured for {domain}.{action}: denied by default")
+        try:
+            decision = rule(principal, project_id, resource, attrs or {})
+        except (AuthenticationError, PermissionDenied) as e:
+            return deny(f"{domain}.{action}", str(e))
+        except NotFoundError as e:
+            return deny(f"{domain}.{action}", f"unknown resource: {e}")
+        cap = PROJECT_CAPS.get((domain, action))          # the rule's own checks come first, then project membership
+        if decision.allowed and cap and project_id is not None and self.access is not None and principal is not None:
+            why = self.access.check(principal, project_id, cap)
+            if why is not None:
+                return deny(f"{domain}.{action}", why)
+        return decision
+
+    def enforce(self, domain: str, action: str, **kw) -> PolicyDecision:
+        d = self.evaluate(domain, action, **kw)
+        if self.audit and (not d.allowed or domain in AUDITED_WHEN_ALLOWED):
+            self.audit.log(kw.get("principal") if isinstance(kw.get("principal"), (str, Principal)) else "unknown",
+                           f"policy.{domain}.{action}", "policy", kw.get("resource", ""), category="security",
+                           details={"rule": d.rule, "reason": d.reason,
+                                    "requires_approval": d.requires_approval.value if d.requires_approval else None},
+                           project_id=kw.get("project_id"), result="success" if d.allowed else "denied")
+        if not d.allowed:
+            if d.requires_approval is not None:        # a missing approval is reported as such, not as a bare denial
+                raise ApprovalRequired(f"policy denied {domain}.{action}: {d.reason}")
+            raise PermissionDenied(f"policy denied {domain}.{action}: {d.reason}")
+        return d
+
+    # ----------------------------------------------------------------- helpers
+    def _human(self, principal, permission: Permission) -> Principal:
+        return self.identity.require_human(principal, permission)
+
+    def _project_active(self, project_id) -> Optional[str]:
+        if project_id is None or self.tasks is None:
+            return None
+        project = self.tasks.get_project(project_id)
+        return None if project.status == "active" else f"project {project_id} is {project.status}"
+
+    # ------------------------------------------------------------------- rules
+    def _agent_execute_task(self, principal, project_id, resource, attrs) -> PolicyDecision:
+        """Only a verified human operator or the trusted runtime/scheduler may trigger execution - never an agent."""
+        p = self.identity.verify(principal)
+        if p.type is PrincipalType.AGENT:
+            return deny("agent.execute_task", "agents cannot trigger task execution (including their own)")
+        if p.type is PrincipalType.HUMAN:
+            self._human(p, Permission.OPERATE)
+        if (why := self._project_active(project_id)):
+            return deny("agent.execute_task", why)
+        agent_id = attrs.get("agent_id")
+        if agent_id and self.agents is not None:
+            rec = self.agents.get_record(agent_id)
+            if rec.lifecycle_state != AgentState.READY:
+                return deny("agent.execute_task", f"agent '{agent_id}' is {rec.lifecycle_state.value}")
+        return allow("agent.execute_task")
+
+    def _project_modify(self, principal, project_id, resource, attrs) -> PolicyDecision:
+        self._human(principal, Permission.OPERATE)
+        if attrs.get("status_change"):
+            return allow("project.modify", "status changes are allowed whatever the current status")
+        why = self._project_active(project_id)
+        return deny("project.modify", why) if why else allow("project.modify")
+
+    def _data_read_memory(self, principal, project_id, resource, attrs) -> PolicyDecision:
+        scope, owner_project = attrs.get("scope"), attrs.get("memory_project_id")
+        if scope == "studio":
+            return allow("data.read_memory", "studio memory is shared")
+        if scope == "project":
+            if owner_project is not None and owner_project == project_id:
+                return allow("data.read_memory")
+            return deny("data.read_memory", "project memory is private to its project (no cross-project access)")
+        if scope == "agent":
+            return allow("data.read_memory") if attrs.get("memory_agent_id") == attrs.get("agent_id") \
+                else deny("data.read_memory", "agent memory is private to that agent")
+        return deny("data.read_memory", "unknown memory scope")
+
+    def _task_schedule(self, principal, project_id, resource, attrs) -> PolicyDecision:
+        """Eligibility to be scheduled for execution. attrs: task (Task), valid_gate (bool)."""
+        task = attrs["task"]
+        if (why := self._project_active(task.project_id)):
+            return deny("task.schedule", why)
+        if not task.assignee_agent_id:
+            return deny("task.schedule", "task has no assigned agent")
+        rec = self.agents.get_record(task.assignee_agent_id)
+        if rec.lifecycle_state != AgentState.READY:
+            return deny("task.schedule", f"agent '{rec.id}' is {rec.lifecycle_state.value}")
+        if task.approval_category is not None and not attrs.get("valid_gate"):
+            return deny("task.schedule", f"requires an approved '{task.approval_category.value}' approval",
+                        task.approval_category)
+        return allow("task.schedule")
+
+    def _spending(self, principal, project_id, resource, attrs) -> PolicyDecision:
+        self._human(principal, Permission.RECORD_EXPENDITURE)
+        if (why := self._project_active(project_id)):
+            return deny("spending", why)
+        return allow("spending")
+
+    def _budget_change(self, principal, project_id, resource, attrs) -> PolicyDecision:
+        self._human(principal, Permission.APPROVE_BUDGET)
+        if attrs.get("revision") and not attrs.get("approval_id"):
+            return deny("budget.change", "revising an approved budget needs an approved budget_change",
+                        ActionCategory.BUDGET_CHANGE)
+        return allow("budget.change")
+
+    def _provider_use(self, principal, project_id, resource, attrs) -> PolicyDecision:
+        status = attrs.get("status")
+        if status != ProviderStatus.AVAILABLE:
+            return deny("provider.use", f"provider '{resource}' is {getattr(status, 'value', status)}")
+        if attrs.get("external"):
+            return deny("provider.use", "external providers need an approved external_api_activation",
+                        ActionCategory.EXTERNAL_API_ACTIVATION)
+        return allow("provider.use")
+
+    def _production(self, cap: str):
+        """Project capability gate for production services (deliverables, gates, recovery, projects, scheduler)."""
+        def rule(principal, project_id, resource, attrs) -> PolicyDecision:
+            if project_id is None:
+                return deny(f"production.{cap}", "a project is required")
+            if self.access is None:
+                return deny(f"production.{cap}", "project access control is not configured")
+            why = self.access.check(principal, project_id, cap)
+            if why is not None:
+                return deny(f"production.{cap}", why)
+            if cap in MUTATING_CAPS and (why := self._project_active(project_id)):
+                return deny(f"production.{cap}", why)
+            return allow(f"production.{cap}")
+        return rule
+
+    def resolve_path(self, principal, kind: str, raw, *, project_id: Optional[int] = None, must_be: str = "file",
+                     suffixes=None, max_bytes=None, non_empty: bool = False):
+        """The single door for user-supplied paths: policy decision (audited) first, then FileAccessPolicy resolution.
+        Needs a verified principal; the returned path is already confined to the approved roots."""
+        self.identity.verify(principal)
+        self.enforce("filesystem", "read", principal=principal, project_id=project_id, resource=str(raw),
+                     attrs={"kind": kind, "must_be": must_be, "suffixes": suffixes, "max_bytes": max_bytes})
+        return self.fs.resolve(kind, raw, must_be=must_be, suffixes=suffixes, max_bytes=max_bytes, non_empty=non_empty)
+
+    def _filesystem(self, principal, project_id, resource, attrs) -> PolicyDecision:
+        if self.fs is None:
+            return deny("filesystem.read", "no filesystem policy configured")
+        p = self.identity.verify(principal)
+        if p.type is PrincipalType.AGENT:
+            return deny("filesystem.read", "agents cannot read user-supplied paths")
+        if p.type is PrincipalType.HUMAN:
+            self._human(p, Permission.OPERATE)
+        try:
+            self.fs.resolve(attrs.get("kind", ""), resource, must_be=attrs.get("must_be", "file"),
+                            suffixes=attrs.get("suffixes"), max_bytes=attrs.get("max_bytes"))
+        except StudioOSError as e:                  # any refusal by the path policy is a denial with its reason
+            return deny("filesystem.read", str(e))
+        return allow("filesystem.read")
+
+    def _git_operate(self, principal, project_id, resource, attrs) -> PolicyDecision:
+        p = self.identity.verify(principal)
+        if p.type is PrincipalType.AGENT:
+            return deny("git.operate", "agents cannot run git commands")
+        if p.type is PrincipalType.HUMAN:
+            self._human(p, Permission.OPERATE)
+        needed = self.required_for_git(list(attrs.get("args", [])), attrs.get("branch", ""))
+        if needed:
+            first = sorted(needed, key=lambda c: c.value)[0]
+            return deny("git.operate", f"needs approval: {', '.join(sorted(c.value for c in needed))}", first)
+        return allow("git.operate")
+
+    def _unity_record_build(self, principal, project_id, resource, attrs) -> PolicyDecision:
+        self._human(principal, Permission.OPERATE)
+        return allow("unity.record_build")
+
+    def _unity_human_op(self, principal, project_id, resource, attrs) -> PolicyDecision:
+        self._human(principal, Permission.OPERATE)
+        if (why := self._project_active(project_id)):
+            return deny("unity.register", why)
+        return allow("unity.human_op")
+
+    def _unity_asset_update(self, principal, project_id, resource, attrs) -> PolicyDecision:
+        """Any verified principal may move asset work along; review states are checked by the service (human only)."""
+        p = self.identity.verify(principal)
+        if p.type is PrincipalType.HUMAN:
+            self._human(p, Permission.OPERATE)
+        if (why := self._project_active(project_id)):
+            return deny("unity.asset_update", why)
+        return allow("unity.asset_update")
+
+    def _unity_execute(self, principal, project_id, resource, attrs) -> PolicyDecision:
+        """Batch-mode Unity: verified human, execution switched on, project not planning-only."""
+        self._human(principal, Permission.OPERATE)
+        if self.settings is None or not getattr(self.settings, "unity_execution_enabled", False):
+            return deny("unity.execute", "Unity execution is disabled (STUDIOOS_UNITY_EXECUTION_ENABLED)")
+        if (why := self._project_active(project_id)):
+            return deny("unity.execute", why)
+        mode = self.tasks.get_project(project_id).execution_mode if self.tasks and project_id else "planning_only"
+        if mode == "planning_only":
+            return deny("unity.execute", "project is in planning_only mode: no external execution")
+        return allow("unity.execute")
+
+    def _release_prepare(self, principal, project_id, resource, attrs) -> PolicyDecision:
+        self._human(principal, Permission.OPERATE)
+        if (why := self._project_active(project_id)):
+            return deny("release.prepare", why)
+        return allow("release.prepare", "preparing a release is local record-keeping; publishing stays disabled")
+
+    def _publishing(self, principal, project_id, resource, attrs) -> PolicyDecision:
+        return deny("publishing.publish", "publishing is not implemented; it would require approved external_publish "
+                    "and production_release approvals", ActionCategory.EXTERNAL_PUBLISH)
+
+    @staticmethod
+    def _external_not_implemented(category: ActionCategory):
+        def rule(principal, project_id, resource, attrs) -> PolicyDecision:
+            return deny(f"external.{category.value}", f"no implementation exists; {category.value} needs an approved "
+                        "approval and is refused until one is built", category)
+        return rule
+
+    # ---------------------------------------------------------- git + approvals
     @staticmethod
     def is_protected_branch(branch: str) -> bool:
         b = (branch or "").strip().lower()
@@ -65,6 +357,5 @@ class PolicyManager:
                   approval_ids: Optional[dict[ActionCategory, int]] = None) -> None:
         """Consume the approvals a git operation needs; raises ApprovalRequired if any is missing."""
         approval_ids = approval_ids or {}
-        needed = self.required_for_git(args, current_branch)
-        for cat in sorted(needed, key=lambda c: c.value):
+        for cat in sorted(self.required_for_git(args, current_branch), key=lambda c: c.value):
             self.approvals.consume(approval_ids.get(cat), cat)

@@ -29,3 +29,14 @@ permissions:
 - write_docs
 status: active
 version: 1.0.0
+capabilities:
+- store-page-drafting
+- campaign-planning
+- community-planning
+- copywriting
+required_context:
+- Vision pillars
+- Accurate description of the current game state
+quality_requirements:
+- Claims match the actual game
+- Drafts only - nothing is published

@@ -159,7 +159,7 @@ def cmd_unity_check(settings, args) -> int:
         return 2
     o = _orch(settings)
     try:
-        rep = o.unity_validate(path)          # path must be inside the allowed Unity roots
+        rep = o.unity_validate(path, _sign_in(o))          # signed-in operator; path must be inside the allowed Unity roots
     finally:
         o.close()
     print(f"{'VALID' if rep.valid else 'INVALID'}: {rep.path}")

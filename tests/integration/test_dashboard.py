@@ -13,7 +13,7 @@ REPO = Path(__file__).resolve().parents[2]
 SRC = REPO / "src"
 APP = SRC / "studioos" / "dashboard" / "app.py"
 PAGES = ["overview", "agents", "projects", "tasks", "workflows", "approvals", "budget", "memory",
-         "quality", "settings"]
+         "quality", "settings", "production", "reports_settings", "studio_control"]
 
 # The orchestrator is built ONCE per database (cache_resource) so the signing key and signed-in
 # principal survive Streamlit reruns, exactly like the real app.
@@ -104,8 +104,9 @@ def test_load_demo_data_button_creates_labelled_project(tmp_path):
 def test_empty_overview_shows_zero_not_fabricated_activity(tmp_path):
     at = make(tmp_path, "overview").run()
     vals = {m.label: m.value for m in at.metric}
-    assert vals["Projects"] == "0" and vals["Pending approvals"] == "0" and vals["Workflow runs"] == "0"
-    assert "No tasks yet." in [c.value for c in at.caption]
+    assert vals["Active projects"] == "0" and vals["Pending approvals"] == "0" and vals["Total tasks"] == "0"
+    assert vals["Completed"] == "0" and vals["Blocked"] == "0" and vals["Budget utilization"] == "n/a"
+    assert "No projects yet. Create one on the Projects page." in [c.value for c in at.caption]
 
 
 def test_agents_page_lists_all_14(tmp_path):
@@ -144,7 +145,7 @@ def test_full_app_sign_in_flow(tmp_path, monkeypatch):
     at = AppTest.from_file(str(APP), default_timeout=90).run()
     assert not at.exception, at.exception
     assert any("No operators exist yet" in w.value for w in at.sidebar.warning)
-    assert any("Studio Overview" in h.value for h in at.header)
+    assert any("StudioOS Studio" in h.value for h in at.header)      # overview header = configured studio name
     c = init_db(tmp_path / "app.db")
     IdentityService(c).create_operator("Vidhya", "owner", PASSPHRASE)
     c.close()

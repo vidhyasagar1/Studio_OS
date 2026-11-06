@@ -27,3 +27,13 @@ permissions:
 - write_docs
 status: active
 version: 1.0.0
+capabilities:
+- vision-definition
+- tone-review
+- cross-discipline-coherence
+required_context:
+- Vision pillars and current creative direction
+- Deliverables awaiting review
+quality_requirements:
+- Pillars are specific and testable
+- Reviews cite the pillar they serve

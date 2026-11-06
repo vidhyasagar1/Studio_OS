@@ -55,17 +55,23 @@ def _resolve_dir(path: str | Path) -> Path:
     return p
 
 
+def is_link(p: Path) -> bool:
+    """True for symlinks AND NTFS junctions (os.walk/Path.is_symlink do not treat junctions as links)."""
+    isjunction = getattr(os.path, "isjunction", None)
+    return p.is_symlink() or bool(isjunction and isjunction(p))
+
+
 def _walk(root: Path):
-    """Bounded walk that never follows symlinks/junctions."""
+    """Bounded walk that never follows symlinks or junctions."""
     count = 0
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
-        dirnames[:] = [d for d in dirnames if not (Path(dirpath) / d).is_symlink()]
+        dirnames[:] = [d for d in dirnames if not is_link(Path(dirpath) / d)]
         for name in filenames:
             count += 1
             if count > MAX_ENTRIES:
                 raise ValidationFailed(f"project too large to inspect (> {MAX_ENTRIES} files)")
             fp = Path(dirpath) / name
-            if not fp.is_symlink():
+            if not is_link(fp):
                 yield fp
 
 

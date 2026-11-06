@@ -2,7 +2,7 @@ import subprocess
 
 import pytest
 
-from studioos.core.exceptions import PermissionDenied, ValidationFailed
+from studioos.core.exceptions import AuthenticationError, PermissionDenied, ValidationFailed
 from studioos.integrations import steam
 from studioos.integrations.git import GitInspector
 from studioos.integrations.unity import (asset_manifest, build_configuration, detect_unity_project,
@@ -86,13 +86,13 @@ def test_nunit_ingestion_and_safety(orch, tmp_path, sandbox):
     p = orch.tasks.create_project("U")
     good = sandbox.evidence / "TestResult.xml"
     good.write_text(NUNIT)
-    run = orch.unity.ingest_test_results(p.id, good, "Vidhya")
+    run = orch.unity.ingest_test_results(p.id, good, orch.people.owner)
     assert (run.total, run.passed, run.failed) == (3, 2, 1)
     assert orch.reports.quality_report(p.id)["unity_tests"] == {"runs": 1, "total": 3, "passed": 2, "failed": 1}
     evil = sandbox.evidence / "evil.xml"
     evil.write_text('<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "aaaa">]><test-run total="1" passed="1" failed="0"/>')
     with pytest.raises(ValidationFailed, match="DTD"):
-        orch.unity.ingest_test_results(p.id, evil, "Vidhya")
+        orch.unity.ingest_test_results(p.id, evil, orch.people.owner)
     wrong = sandbox.evidence / "wrong.xml"
     wrong.write_text("<other/>")
     with pytest.raises(ValidationFailed):
@@ -106,7 +106,10 @@ def test_nunit_ingestion_and_safety(orch, tmp_path, sandbox):
 def test_build_records_require_evidence_and_a_verified_human(orch, sandbox):
     p = orch.tasks.create_project("B")
     u, owner = orch.unity, orch.people.owner
-    assert u.record_build(p.id, "0.1.0", "planned", "agent:release_manager").status == "planned"
+    assert u.record_build(p.id, "0.1.0", "planned", owner).status == "planned"
+    for who in ("agent:release_manager", orch.agent_principal("release_manager"), orch.people.viewer):
+        with pytest.raises((PermissionDenied, AuthenticationError)):        # recording is a human, project-aware act
+            u.record_build(p.id, "0.1.1", "planned", who)
     with pytest.raises(ValidationFailed, match="evidence"):
         u.record_build(p.id, "0.1.0", "succeeded", owner)
     empty = sandbox.evidence / "empty.log"

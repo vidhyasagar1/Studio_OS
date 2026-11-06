@@ -57,7 +57,19 @@ class GitInspector:
             raise ValidationFailed(f"git {' '.join(args)} failed: {redact_git(p.stderr.strip())[:300]}")
         return redact_git(p.stdout[:MAX_OUTPUT])      # credentials never leave this class
 
+    policy = None            # PolicyManager; with `principal` set, every command is decided centrally first
+    principal = None
+
+    def bind(self, policy, principal) -> "GitInspector":
+        """Attach the central policy and the verified caller; returns self. Without it the read-only allowlist
+        below is the only control (in-process infrastructure use)."""
+        self.policy, self.principal = policy, principal
+        return self
+
     def run_readonly(self, *args: str) -> str:
+        if self.policy is not None:
+            self.policy.enforce("git", "operate", principal=self.principal, resource=" ".join(args),
+                                attrs={"args": list(args), "branch": ""})
         if tuple(args) not in _ALLOWED and not (args and args[0] == "log" and self._safe_log(args)):
             raise PermissionDenied(f"git command not allowed: {' '.join(args)}")
         return self._run(tuple(args))

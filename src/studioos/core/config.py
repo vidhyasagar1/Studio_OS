@@ -29,6 +29,7 @@ def parse_env_file(path: Path) -> dict[str, str]:
 
 class Settings(BaseModel):
     environment: str = "development"
+    studio_name: str = Field(default="StudioOS Studio", min_length=1, max_length=80)
     db_path: Path = PROJECT_ROOT / "data" / "studioos.db"
     backup_dir: Path = PROJECT_ROOT / "data" / "backups"
     log_level: str = "INFO"
@@ -42,6 +43,11 @@ class Settings(BaseModel):
     unity_project_path: Optional[Path] = None
     default_currency: str = Field(default="USD", pattern=r"^[A-Z]{3}$")
     session_ttl_minutes: int = Field(default=480, ge=5, le=1440)
+    local_model_endpoint: Optional[str] = None             # reserved; no local model client exists
+    spend_owner_threshold: float = Field(default=1000.0, gt=0)   # spend/budget approvals above this need an owner
+    unity_editor_path: Optional[Path] = None               # fixed Unity.exe; unset = no Unity execution possible
+    unity_execution_enabled: bool = False                  # must be switched on deliberately (default off)
+    unity_run_timeout_seconds: float = Field(default=1800.0, gt=0, le=14400)
     # Filesystem allowlists: dashboard/CLI path inputs must resolve inside these roots.
     unity_roots: list[Path] = Field(default_factory=lambda: [PROJECT_ROOT / "unity"])
     import_roots: list[Path] = Field(default_factory=lambda: [PROJECT_ROOT / "memory", PROJECT_ROOT / "projects"])
@@ -82,6 +88,7 @@ def load_settings(env: Optional[Mapping[str, str]] = None,
     kw: dict = {}
     for key, name, conv in [
         ("STUDIOOS_ENVIRONMENT", "environment", str),
+        ("STUDIOOS_STUDIO_NAME", "studio_name", str),
         ("STUDIOOS_DB_PATH", "db_path", _path),
         ("STUDIOOS_BACKUP_DIR", "backup_dir", _path),
         ("STUDIOOS_LOG_LEVEL", "log_level", lambda v: v.upper()),
@@ -95,6 +102,11 @@ def load_settings(env: Optional[Mapping[str, str]] = None,
         ("STUDIOOS_UNITY_PROJECT_PATH", "unity_project_path", _path),
         ("STUDIOOS_DEFAULT_CURRENCY", "default_currency", lambda v: v.strip().upper()),
         ("STUDIOOS_SESSION_TTL_MINUTES", "session_ttl_minutes", int),
+        ("STUDIOOS_LOCAL_MODEL_ENDPOINT", "local_model_endpoint", str),
+        ("STUDIOOS_SPEND_OWNER_THRESHOLD", "spend_owner_threshold", float),
+        ("STUDIOOS_UNITY_EDITOR_PATH", "unity_editor_path", _path),
+        ("STUDIOOS_UNITY_EXECUTION_ENABLED", "unity_execution_enabled", _bool),
+        ("STUDIOOS_UNITY_RUN_TIMEOUT", "unity_run_timeout_seconds", float),
         ("STUDIOOS_UNITY_ROOTS", "unity_roots", _paths),
         ("STUDIOOS_IMPORT_ROOTS", "import_roots", _paths),
         ("STUDIOOS_EVIDENCE_ROOTS", "evidence_roots", _paths),

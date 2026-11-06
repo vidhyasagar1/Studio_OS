@@ -28,6 +28,9 @@ class AgentDefinition(BaseModel):
     instructions: str = ""                 # resolved from instructions_file (or inline)
     instructions_file: Optional[str] = None
     acceptance_criteria: list[str]
+    capabilities: list[str]
+    required_context: list[str]
+    quality_requirements: list[str]
     permissions: list[str]
     status: AgentStatus = AgentStatus.ACTIVE
     version: str = Field(pattern=r"^\d+\.\d+\.\d+$")
@@ -51,6 +54,21 @@ class AgentDefinition(BaseModel):
     @classmethod
     def _acc(cls, v):
         return _nonempty(v, "acceptance_criteria")
+
+    @field_validator("capabilities")
+    @classmethod
+    def _caps(cls, v):
+        return _nonempty(v, "capabilities")
+
+    @field_validator("required_context")
+    @classmethod
+    def _ctx(cls, v):
+        return _nonempty(v, "required_context")
+
+    @field_validator("quality_requirements")
+    @classmethod
+    def _qual(cls, v):
+        return _nonempty(v, "quality_requirements")
 
     @field_validator("permissions")
     @classmethod

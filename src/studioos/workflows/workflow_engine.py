@@ -44,7 +44,9 @@ class WorkflowEngine:
         r = self.conn.execute("SELECT * FROM workflow_runs WHERE id=?", (run_id,)).fetchone()
         if r is None:
             raise NotFoundError(f"workflow run {run_id} not found")
-        return WorkflowRun(**dict(r))
+        d = dict(r)
+        d["parameters"] = json.loads(d.get("parameters") or "{}")
+        return WorkflowRun(**d)
 
     def list_runs(self, project_id: Optional[int] = None) -> list[WorkflowRun]:
         q, args = "SELECT id FROM workflow_runs", ()
@@ -81,22 +83,65 @@ class WorkflowEngine:
         return run.mode if run else None
 
     # -------------------------------------------------------------- lifecycle
-    def initialize(self, workflow_id: str, project_id: int, actor: str,
-                   mode: str = "planning_only") -> WorkflowRun:
+    def register_definitions(self, actor: str = "system:workflow") -> list[dict]:
+        """Persist every registered definition as an immutable (workflow, version, hash) row."""
+        out = []
+        for wf in self.registry.list():
+            with transaction(self.conn):
+                cur = self.conn.execute(
+                    "INSERT OR IGNORE INTO workflow_definitions (workflow_id,version,content_hash,definition,registered_at) "
+                    "VALUES (?,?,?,?,?)", (wf.id, wf.version, wf.content_hash, wf.model_dump_json(), utcnow_iso()))
+                if cur.rowcount and self.audit:
+                    self.audit.log(actor, "workflow.definition_registered", "workflow", wf.id, category="workflow",
+                                   details={"version": wf.version, "hash": wf.content_hash})
+            out.append({"workflow_id": wf.id, "version": wf.version, "hash": wf.content_hash, "new": bool(cur.rowcount)})
+        return out
+
+    def definition_versions(self, workflow_id: str) -> list[dict]:
+        return [dict(r) for r in self.conn.execute(
+            "SELECT workflow_id, version, content_hash, registered_at FROM workflow_definitions "
+            "WHERE workflow_id=? ORDER BY id", (workflow_id,))]
+
+    def initialize(self, workflow_id: str, project_id: int, actor, mode: str = "planning_only",
+                   parameters: Optional[dict[str, Any]] = None) -> WorkflowRun:
         if mode not in MODES:
             raise ValidationFailed(f"mode must be one of {MODES}")
+        parameters = dict(parameters or {})
+        for k, v in parameters.items():
+            if not isinstance(k, str) or not isinstance(v, (str, int, float, bool, type(None))) or len(str(v)) > 200:
+                raise ValidationFailed("workflow parameters must be short scalar values")
         wf = self.registry.get(workflow_id)
-        self.tasks.get_project(project_id)
-        for s in wf.stages:  # fail early, before creating anything
-            self.tasks._require_active_agent(s.agent)
+        project = self.tasks.get_project(project_id)
+        if project.status != "active":
+            raise WorkflowError(f"project {project_id} is {project.status}; workflows can only start on active projects")
+        included = {s.id for s in wf.stages if s.applies(parameters)}
+        skipped = [s.id for s in wf.stages if s.id not in included]
+        if not included:
+            raise WorkflowError("the given parameters exclude every stage of this workflow")
+
+        def effective_deps(stage) -> list[str]:          # skipped prerequisites are bridged to THEIR prerequisites
+            out: list[str] = []
+            for d in stage.depends_on:
+                if d in included:
+                    out.append(d)
+                else:
+                    out += effective_deps(wf.stage(d))
+            return list(dict.fromkeys(out))
+
+        for s in wf.stages:                               # fail early, before creating anything
+            if s.id in included:
+                self.tasks._require_active_agent(s.agent)
         now = utcnow_iso()
         with transaction(self.conn):
             cur = self.conn.execute(
-                "INSERT INTO workflow_runs (workflow_id,project_id,mode,created_by,created_at,updated_at) "
-                "VALUES (?,?,?,?,?,?)", (wf.id, project_id, mode, actor_name(actor), now, now))
+                "INSERT INTO workflow_runs (workflow_id,project_id,mode,created_by,created_at,updated_at,parameters,"
+                "workflow_version) VALUES (?,?,?,?,?,?,?,?)",
+                (wf.id, project_id, mode, actor_name(actor), now, now, json.dumps(parameters), wf.version))
             run_id = cur.lastrowid
             task_ids: dict[str, int] = {}
             for s in wf.topological_stages():
+                if s.id not in included:
+                    continue
                 t = self.tasks.create_task(
                     project_id, s.name,
                     description=f"{s.description}\n\n(workflow {wf.id} v{wf.version}, stage '{s.id}')",
@@ -108,12 +153,33 @@ class WorkflowEngine:
                     "INSERT INTO workflow_run_stages (run_id,stage_id,task_id,max_retries) VALUES (?,?,?,?)",
                     (run_id, s.id, t.id, s.max_retries if s.max_retries is not None else wf.max_retries))
             for s in wf.stages:
-                for dep in s.depends_on:
-                    self.tasks.add_dependency(task_ids[s.id], task_ids[dep], actor)
+                if s.id in included:
+                    for dep in effective_deps(s):
+                        self.tasks.add_dependency(task_ids[s.id], task_ids[dep], actor)
             for tid in task_ids.values():
                 self.tasks.submit(tid, actor)
-            self._event(run_id, "initialized", actor, workflow=wf.id, mode=mode, tasks=len(task_ids))
+            self._event(run_id, "initialized", actor, workflow=wf.id, version=wf.version, mode=mode,
+                        tasks=len(task_ids), skipped_stages=skipped, parameters=parameters)
         return self.get_run(run_id)
+
+    def recover_after_restart(self, actor: str = "system:workflow") -> dict[str, Any]:
+        """Re-synchronise persisted runs after a restart. Idempotent. Nothing is re-executed automatically:
+        runs resume from their stored state, and anything that was mid-flight is surfaced for a human."""
+        resynced, stuck = [], []
+        for run in self.list_runs():
+            if run.status in (RunStatus.RUNNING, RunStatus.PAUSED):
+                if run.status == RunStatus.RUNNING:
+                    self._refresh(run.id)
+                resynced.append(run.id)
+                for st in self._stages(run.id):
+                    task = self.tasks.get_task(st["task_id"])
+                    if task.status == TaskStatus.IN_PROGRESS:
+                        stuck.append({"run_id": run.id, "stage": st["stage_id"], "task_id": task.id})
+        if resynced:
+            for rid in resynced:
+                with transaction(self.conn):
+                    self._event(rid, "recovered_after_restart", actor, in_progress_tasks=len(stuck))
+        return {"runs_resynced": resynced, "in_progress_needing_attention": stuck}
 
     def start(self, run_id: int, actor: str) -> WorkflowRun:
         run = self.get_run(run_id)
@@ -231,7 +297,7 @@ class WorkflowEngine:
     def _refresh(self, run_id: int) -> None:
         run = self.get_run(run_id)
         if run.status == RunStatus.RUNNING:
-            self.tasks.refresh(run.project_id, actor="system:workflow")
+            self.tasks.refresh(run.project_id)
         self.sync_status(run_id)
 
     def sync_status(self, run_id: int) -> WorkflowRun:

@@ -239,7 +239,7 @@ def test_upgrade_from_phase1_schema_preserves_data(tmp_path):
     from studioos.core import migrations
     from studioos.core.database import connect
     c = connect(tmp_path / "v5.db")
-    files = [f for f in migrations.discover() if not f.stem.startswith("006")]
+    files = [f for f in migrations.discover() if int(f.stem[:3]) <= 5]
     work = tmp_path / "mig5"
     work.mkdir()
     for f in files:
@@ -248,8 +248,9 @@ def test_upgrade_from_phase1_schema_preserves_data(tmp_path):
     assert migrations.current_version(c) == 5
     c.execute("INSERT INTO projects (name,created_at) VALUES ('old','t')")
     c.execute("INSERT INTO audit_log (at,actor,actor_type,category,action) VALUES ('t','a','user','c','old')")
-    assert migrations.migrate(c) == ["006_hardening"]
-    assert migrations.current_version(c) == 6
+    assert migrations.migrate(c) == ["006_hardening", "007_workforce", "008_orchestration", "009_governance_ii",
+                                     "010_memory_ii", "011_production", "012_project_access"]
+    assert migrations.current_version(c) == 12
     assert c.execute("SELECT name FROM projects").fetchone()[0] == "old"
     assert c.execute("SELECT actor_verified FROM audit_log").fetchone()[0] == 0
     with pytest.raises(sqlite3.DatabaseError, match="append-only"):

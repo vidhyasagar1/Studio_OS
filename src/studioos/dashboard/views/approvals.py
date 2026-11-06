@@ -1,9 +1,9 @@
 import streamlit as st
 
 from ...core.models import ActionCategory, ApprovalStatus
-from ...governance.approval_manager import SPEND_CATEGORIES
+from ...governance.approval_manager import SCOPED_CATEGORIES
 from ...governance.policy_manager import POLICY_TABLE
-from ..components.ui import badge, md_escape, need_actor, plain, run_action, table
+from ..components.ui import badge, md_escape, need_actor, plain, run_action, table, visible_projects
 
 
 def render(o) -> None:
@@ -19,6 +19,8 @@ def render(o) -> None:
         with st.container(border=True):
             st.markdown(f"**#{ap.id} {ap.category.value}** - {md_escape(ap.subject)}")
             badge(ap.status.value)
+            st.caption(md_escape(f"risk: {ap.risk.value} | needs: {ap.required_permission}"
+                                 + (f" | evidence: {'; '.join(ap.evidence)}" if ap.evidence else ""), 500))
             scope = (f" | project {ap.project_id}, up to {ap.max_amount} {ap.currency}" if ap.max_amount else "")
             st.caption(md_escape(f"requested by {ap.requested_by} at {ap.created_at}; expires {ap.expires_at}{scope}", 400))
             if ap.details:
@@ -37,15 +39,17 @@ def render(o) -> None:
                                format_func=lambda v: f"{v} - {POLICY_TABLE[ActionCategory(v)]}")
             subject = st.text_input("Subject", key="ap_subject")
             details = st.text_area("Details", key="ap_details")
-            projects = o.tasks.list_projects()
+            projects = visible_projects(o)
             proj = st.selectbox("Project (spend approvals)", [None] + projects, key="ap_proj",
                                 format_func=lambda p: "-" if p is None else f"#{p.id} {p.name}"[:80])
-            amount = st.number_input("Maximum amount (spend approvals)", min_value=0.0, step=1.0, key="ap_amount")
+            evidence = st.text_area("Evidence references (one per line)", key="ap_evidence")
+            amount = st.number_input("Maximum amount (spend / budget-change approvals)", min_value=0.0, step=1.0, key="ap_amount")
             currency = st.selectbox("Currency", ["USD", "EUR", "GBP", "CAD", "AUD", "JPY", "CHF", "SEK"], key="ap_cur")
             if st.form_submit_button("Request") and actor:
-                spend = ActionCategory(cat) in SPEND_CATEGORIES
+                spend = ActionCategory(cat) in SCOPED_CATEGORIES
                 if run_action(lambda: o.approvals.request(
                         ActionCategory(cat), subject, actor, details=details,
+                        evidence=[ln.strip() for ln in evidence.splitlines() if ln.strip()],
                         project_id=proj.id if spend and proj else None,
                         max_amount=amount if spend else None, currency=currency if spend else None),
                         "Approval requested"):

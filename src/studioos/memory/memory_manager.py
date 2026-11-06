@@ -1,32 +1,36 @@
-"""Memory: studio, project and agent knowledge in SQLite with versions, provenance and isolation.
+"""Memory: studio, project and agent knowledge in SQLite with versions, provenance, verification and isolation.
 
 Trust is DERIVED from the verified principal that performs the write; no caller can assert it:
 
-  principal type   writes allowed                               stored trust
-  HUMAN            studio (needs write_studio_memory),          human
-                   project / agent (needs operate)
-  AGENT            project memory, and ONLY its own agent       ai_unverified
-                   memory (needs the write_memory capability)
-  SYSTEM           project / agent memory                       system
+  writer            writes allowed                                    starts as
+  HUMAN             studio (needs write_studio_memory),               HUMAN_REVIEWED
+                    project / agent (needs operate)
+  AGENT             project memory, and ONLY its own agent memory     AGENT_GENERATED
+  SYSTEM            project / agent memory                            UNVERIFIED
 
-* Agents can never write studio memory and can never produce `human` trust.
-* An agent editing a human entry downgrades it to ai_unverified (logged as a provenance change).
-* ai_unverified -> human happens only through verify() by a verified human with verify_memory.
+Verification ladder: UNVERIFIED / AGENT_GENERATED -> HUMAN_REVIEWED (an operator accepted it) -> HUMAN_VERIFIED
+(an authorized human certified it as authoritative) -> SUPERSEDED (replaced by a newer entry; final).
+* Agents can never write studio memory and can never produce a human status.
+* HUMAN_VERIFIED entries are authoritative: agents cannot change them at all; a human needs verify_memory and the
+  edit drops the entry back to HUMAN_REVIEWED so it must be re-verified. Raw SQL cannot rewrite them either.
+* Conflicts are detected, persisted and reported; nothing is silently overwritten - a human resolves them.
 * Updates need the version you read (optimistic concurrency); history rows are append-only (DB triggers).
 """
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from pathlib import Path
 from typing import Any, Optional
 
-from ..core.database import like_pattern, transaction, utcnow_iso
+from ..core.database import transaction, utcnow_iso
 from ..core.exceptions import (ConfigurationError, ConflictError, NotFoundError, PermissionDenied,
-                               ValidationFailed)
+                               ProviderDisabled, ValidationFailed)
 from ..core.identity import Permission, Principal, PrincipalType
-from ..core.models import MemoryEntry, MemoryScope, MemoryVersion
+from ..core.models import (MemoryConflict, MemoryEntry, MemoryScope, MemoryVersion, VerificationStatus as VS)
 from ..core.permissions import AgentPermission
+from .embeddings import EmbeddingProvider, NullEmbeddingProvider
 
 CATEGORIES: dict[MemoryScope, set[str]] = {
     MemoryScope.STUDIO: {"principle", "policy", "standard", "decision"},
@@ -36,40 +40,51 @@ CATEGORIES: dict[MemoryScope, set[str]] = {
 }
 MAX_CONTENT = 200_000
 MAX_IMPORT_BYTES = 200_000
+_RANK = {VS.UNVERIFIED: 0, VS.AGENT_GENERATED: 1, VS.HUMAN_REVIEWED: 2, VS.HUMAN_VERIFIED: 3, VS.SUPERSEDED: -1}
+_TRUST = {VS.UNVERIFIED: "system", VS.AGENT_GENERATED: "ai_unverified", VS.HUMAN_REVIEWED: "human",
+          VS.HUMAN_VERIFIED: "human", VS.SUPERSEDED: "human"}
 
 
 def _entry(r: sqlite3.Row) -> MemoryEntry:
     d = dict(r)
-    d["tags"] = json.loads(d["tags"])
-    d["provenance"] = json.loads(d["provenance"])
+    for k in ("tags", "provenance", "related_tasks", "related_deliverables"):
+        d[k] = json.loads(d.get(k) or ("{}" if k == "provenance" else "[]"))
     return MemoryEntry(**d)
 
 
+def fts_query(text: str) -> Optional[str]:
+    """Turn user text into a safe FTS5 query: every token quoted + prefix-matched; operators cannot be injected."""
+    tokens = re.findall(r"[A-Za-z0-9_]+", text or "")[:12]
+    return " ".join(f'"{t}"*' for t in tokens) if tokens else None
+
+
 class MemoryManager:
-    def __init__(self, conn: sqlite3.Connection, audit=None, agents=None, identity=None, fs=None):
-        self.conn, self.audit, self.agents, self.identity, self.fs = conn, audit, agents, identity, fs
+    def __init__(self, conn: sqlite3.Connection, audit=None, agents=None, identity=None, fs=None, tasks=None,
+                 semantic: Optional[EmbeddingProvider] = None):
+        self.conn, self.audit, self.agents, self.identity, self.fs, self.tasks = conn, audit, agents, identity, fs, tasks
+        self.semantic = semantic or NullEmbeddingProvider()
 
     # ------------------------------------------------------------- authority
-    def _authorize(self, principal: object, scope: MemoryScope, agent_id: Optional[str]) -> tuple[Principal, str]:
-        """Return (verified principal, trust level) or raise. Name strings are never accepted."""
+    def _authorize(self, principal: object, scope: MemoryScope, agent_id: Optional[str]) -> tuple[Principal, VS]:
+        """Return (verified principal, starting status) or raise. Name strings are never accepted."""
         if self.identity is None:
             raise ConfigurationError("MemoryManager has no IdentityService; memory writes are disabled")
-        p = self.identity.verify(principal)                       # forged/expired/stale -> AuthenticationError
+        p = self.identity.verify(principal)
         if p.type is PrincipalType.HUMAN:
             needed = Permission.WRITE_STUDIO_MEMORY if scope == MemoryScope.STUDIO else Permission.OPERATE
             self.identity.require_human(p, needed)
-            return p, "human"
+            return p, VS.HUMAN_REVIEWED
         if scope == MemoryScope.STUDIO:
             raise PermissionDenied(f"{p.type.value} principals cannot write studio memory")
         if p.type is PrincipalType.AGENT:
             aid = p.id.split(":", 1)[1]
             if self.agents is None:
                 raise ConfigurationError("MemoryManager has no agent registry")
-            self.agents.require_permission(aid, AgentPermission.WRITE_MEMORY)   # inactive / lacks capability
+            self.agents.require_permission(aid, AgentPermission.WRITE_MEMORY)
             if scope == MemoryScope.AGENT and aid != agent_id:
                 raise PermissionDenied("an agent can only write its own memory")
-            return p, "ai_unverified"
-        return p, "system"
+            return p, VS.AGENT_GENERATED
+        return p, VS.UNVERIFIED
 
     def _validate_target(self, scope: MemoryScope, category: str, project_id, agent_id) -> None:
         if category not in CATEGORIES[scope]:
@@ -88,6 +103,28 @@ class MemoryManager:
             if self.conn.execute("SELECT 1 FROM agents WHERE id=?", (agent_id,)).fetchone() is None:
                 raise NotFoundError(f"agent '{agent_id}' not found")
 
+    def _check_related(self, task_ids: Optional[list], scope: MemoryScope, project_id: Optional[int]) -> list[int]:
+        ids = list(task_ids or [])
+        if len(ids) > 50 or any(isinstance(i, bool) or not isinstance(i, int) for i in ids):
+            raise ValidationFailed("related_tasks: up to 50 task ids")
+        for i in ids:
+            row = self.conn.execute("SELECT project_id FROM tasks WHERE id=?", (i,)).fetchone()
+            if row is None:
+                raise NotFoundError(f"related task {i} not found")
+            if scope == MemoryScope.PROJECT and row[0] != project_id:
+                raise PermissionDenied(f"task {i} belongs to another project (project boundary)")
+        return ids
+
+    @staticmethod
+    def _iso(value: Optional[str], what: str) -> Optional[str]:
+        if value in (None, ""):
+            return None
+        from datetime import datetime
+        try:
+            return datetime.fromisoformat(value).isoformat(timespec="seconds")
+        except (TypeError, ValueError):
+            raise ValidationFailed(f"{what} must be an ISO date or datetime") from None
+
     @staticmethod
     def _provenance(p: Principal, source_ref: str, **extra) -> dict[str, Any]:
         return {"principal": p.id, "principal_type": p.type.value, "verified": True,
@@ -96,29 +133,39 @@ class MemoryManager:
     # ---------------------------------------------------------------- writing
     def create(self, scope: MemoryScope, category: str, key: str, content: str, *, principal: Principal,
                source_ref: str = "", title: str = "", tags: Optional[list[str]] = None,
-               project_id: Optional[int] = None, agent_id: Optional[str] = None) -> MemoryEntry:
+               project_id: Optional[int] = None, agent_id: Optional[str] = None,
+               related_tasks: Optional[list[int]] = None, related_deliverables: Optional[list[str]] = None,
+               review_after: Optional[str] = None, expires_at: Optional[str] = None) -> MemoryEntry:
         scope = MemoryScope(scope)
         if not key or not key.strip():
             raise ValidationFailed("memory key required")
         if len(content) > MAX_CONTENT:
             raise ValidationFailed("content too large")
         self._validate_target(scope, category, project_id, agent_id)
-        p, trust = self._authorize(principal, scope, agent_id)
+        p, status = self._authorize(principal, scope, agent_id)
+        tasks = self._check_related(related_tasks, scope, project_id)
+        deliv = [d.strip() for d in (related_deliverables or []) if isinstance(d, str) and d.strip()][:50]
+        review, expires = self._iso(review_after, "review_after"), self._iso(expires_at, "expires_at")
         prov = self._provenance(p, source_ref)
         now = utcnow_iso()
         with transaction(self.conn):
             try:
                 cur = self.conn.execute(
-                    """INSERT INTO memory_entries (scope,project_id,agent_id,category,key,title,content,tags,
-                       version,trust,provenance,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,1,?,?,?,?)""",
-                    (scope.value, project_id, agent_id, category, key.strip(), title, content,
-                     json.dumps(tags or []), trust, json.dumps(prov), now, now))
+                    """INSERT INTO memory_entries (scope,project_id,agent_id,category,key,title,content,tags,version,trust,
+                       provenance,created_at,updated_at,verification_status,related_tasks,related_deliverables,
+                       review_after,expires_at) VALUES (?,?,?,?,?,?,?,?,1,?,?,?,?,?,?,?,?,?)""",
+                    (scope.value, project_id, agent_id, category, key.strip(), title, content, json.dumps(tags or []),
+                     _TRUST[status], json.dumps(prov), now, now, status.value, json.dumps(tasks), json.dumps(deliv),
+                     review, expires))
             except sqlite3.IntegrityError:
                 raise ConflictError(f"memory entry '{category}/{key}' already exists; use update()") from None
-            self._record_version(cur.lastrowid, 1, title, content, p.id, "created", prov)
-            self._audit(p, "memory.created", cur.lastrowid, scope=scope.value, category=category, key=key,
-                        trust=trust)
-        return self.get(cur.lastrowid)
+            eid = cur.lastrowid
+            self._record_version(eid, 1, title, content, p.id, "created", prov)
+            self._event(eid, None, status, p.id, "created")
+            self._audit(p, "memory.created", eid, project_id, scope=scope.value, category=category, key=key,
+                        trust=_TRUST[status], status=status.value)
+            self._detect_conflicts(eid, p)
+        return self.get(eid)
 
     def update(self, entry_id: int, content: str, *, principal: Principal, expected_version: int,
                source_ref: str = "", title: Optional[str] = None, tags: Optional[list[str]] = None,
@@ -126,7 +173,15 @@ class MemoryManager:
         cur = self.get(entry_id)
         if len(content) > MAX_CONTENT:
             raise ValidationFailed("content too large")
-        p, trust = self._authorize(principal, cur.scope, cur.agent_id)
+        if cur.verification_status == VS.SUPERSEDED:
+            raise ValidationFailed(f"entry {entry_id} is superseded by #{cur.superseded_by} and can no longer change")
+        p, status = self._authorize(principal, cur.scope, cur.agent_id)
+        if cur.verification_status == VS.HUMAN_VERIFIED:
+            if p.type is not PrincipalType.HUMAN:
+                raise PermissionDenied("verified (authoritative) memory cannot be changed by agents or the system; "
+                                       "propose a new entry and ask a human to supersede")
+            self.identity.require_human(p, Permission.VERIFY_MEMORY)
+            note = (note + "; " if note else "") + "verified entry edited - needs re-verification"
         if expected_version != cur.version:
             raise ConflictError(f"entry {entry_id} is at version {cur.version}, "
                                 f"you edited version {expected_version}; re-read and merge")
@@ -134,42 +189,91 @@ class MemoryManager:
         new_title = cur.title if title is None else title
         with transaction(self.conn):
             res = self.conn.execute(
-                """UPDATE memory_entries SET title=?, content=?, tags=?, version=version+1, trust=?,
-                   provenance=?, updated_at=? WHERE id=? AND version=?""",
-                (new_title, content, json.dumps(cur.tags if tags is None else tags), trust,
-                 json.dumps(prov), utcnow_iso(), entry_id, expected_version))
+                """UPDATE memory_entries SET title=?, content=?, tags=?, version=version+1, trust=?, provenance=?,
+                   updated_at=?, verification_status=? WHERE id=? AND version=?""",
+                (new_title, content, json.dumps(cur.tags if tags is None else tags), _TRUST[status], json.dumps(prov),
+                 utcnow_iso(), status.value, entry_id, expected_version))
             if res.rowcount != 1:
                 raise ConflictError(f"entry {entry_id} changed concurrently")
             self._record_version(entry_id, cur.version + 1, new_title, content, p.id, note or "updated", prov)
-            self._audit(p, "memory.updated", entry_id, version=cur.version + 1)
-            if trust != cur.trust or cur.provenance.get("principal") != p.id:
-                self._audit(p, "memory.provenance_changed", entry_id, from_trust=cur.trust, to_trust=trust,
+            self._audit(p, "memory.updated", entry_id, cur.project_id, version=cur.version + 1)
+            if status != cur.verification_status:
+                self._event(entry_id, cur.verification_status, status, p.id, note or "content edited")
+                self._audit(p, "memory.provenance_changed", entry_id, cur.project_id, from_trust=cur.trust,
+                            to_trust=_TRUST[status], from_status=cur.verification_status.value, to_status=status.value,
                             from_principal=cur.provenance.get("principal"), to_principal=p.id)
+            self._detect_conflicts(entry_id, p)
         return self.get(entry_id)
 
+    # ------------------------------------------------------------ verification
+    def _set_status(self, entry: MemoryEntry, to: VS, who: Principal, note: str, action: str) -> MemoryEntry:
+        prov = {**entry.provenance, f"{to.value}_by": who.id, f"{to.value}_at": utcnow_iso()}
+        if to == VS.HUMAN_VERIFIED:                       # stable, documented keys
+            prov["verified_by"], prov["verified_at"] = who.id, prov[f"{to.value}_at"]
+        if to == VS.HUMAN_REVIEWED:
+            prov["reviewed_by"], prov["reviewed_at"] = who.id, prov[f"{to.value}_at"]
+        with transaction(self.conn):
+            self.conn.execute("UPDATE memory_entries SET verification_status=?, trust=?, provenance=? WHERE id=?",
+                              (to.value, _TRUST[to], json.dumps(prov), entry.id))
+            self._event(entry.id, entry.verification_status, to, who.id, note)
+            self._audit(who, action, entry.id, entry.project_id, note=note)
+            self._audit(who, "memory.provenance_changed", entry.id, entry.project_id, from_trust=entry.trust,
+                        to_trust=_TRUST[to], from_status=entry.verification_status.value, to_status=to.value,
+                        from_principal=entry.provenance.get("principal"), to_principal=who.id)
+        return self.get(entry.id)
+
+    def review(self, entry_id: int, principal: Principal, note: str = "") -> MemoryEntry:
+        """An operator accepts an agent-generated / unverified entry as reasonable (not yet authoritative)."""
+        if self.identity is None:
+            raise ConfigurationError("MemoryManager has no IdentityService")
+        who = self.identity.require_human(principal, Permission.OPERATE)
+        cur = self.get(entry_id)
+        if cur.verification_status not in (VS.UNVERIFIED, VS.AGENT_GENERATED):
+            raise ValidationFailed(f"entry {entry_id} is already {cur.verification_status.value}")
+        return self._set_status(cur, VS.HUMAN_REVIEWED, who, note, "memory.reviewed")
+
     def verify(self, entry_id: int, principal: Principal, note: str = "") -> MemoryEntry:
-        """ai_unverified -> human. Only a verified human with verify_memory can elevate trust."""
+        """Certify an entry as authoritative. Only a verified human with verify_memory can do this."""
         if self.identity is None:
             raise ConfigurationError("MemoryManager has no IdentityService")
         who = self.identity.require_human(principal, Permission.VERIFY_MEMORY)
         cur = self.get(entry_id)
-        if cur.trust != "ai_unverified":
-            raise ValidationFailed(f"entry {entry_id} is '{cur.trust}'; only ai_unverified entries need verification")
-        prov = {**cur.provenance, "verified_by": who.id, "verified_at": utcnow_iso()}
+        if cur.verification_status in (VS.HUMAN_VERIFIED, VS.SUPERSEDED):
+            raise ValidationFailed(f"entry {entry_id} is already {cur.verification_status.value}")
+        return self._set_status(cur, VS.HUMAN_VERIFIED, who, note, "memory.verified")
+
+    def supersede(self, old_id: int, new_id: int, principal: Principal, note: str = "") -> MemoryEntry:
+        """Mark `old` as replaced by `new` (same space). History is preserved; `old` becomes read-only."""
+        if self.identity is None:
+            raise ConfigurationError("MemoryManager has no IdentityService")
+        who = self.identity.require_human(principal, Permission.VERIFY_MEMORY)
+        old, new = self.get(old_id), self.get(new_id)
+        if old_id == new_id or (old.scope, old.project_id, old.agent_id) != (new.scope, new.project_id, new.agent_id):
+            raise ValidationFailed("entries must be different and live in the same scope/project/agent")
+        if VS.SUPERSEDED in (old.verification_status, new.verification_status):
+            raise ValidationFailed("a superseded entry cannot supersede or be superseded again")
+        prov = {**old.provenance, "superseded_by_entry": new_id, "superseded_by": who.id, "superseded_at": utcnow_iso()}
+        a, b = sorted((old_id, new_id))
         with transaction(self.conn):
-            self.conn.execute("UPDATE memory_entries SET trust='human', provenance=? WHERE id=?",
-                              (json.dumps(prov), entry_id))
-            self._audit(who, "memory.verified", entry_id, note=note)
-            self._audit(who, "memory.provenance_changed", entry_id, from_trust="ai_unverified",
-                        to_trust="human", from_principal=cur.provenance.get("principal"), to_principal=who.id)
-        return self.get(entry_id)
+            self.conn.execute("UPDATE memory_entries SET verification_status='superseded', superseded_by=?, provenance=? "
+                              "WHERE id=?", (new_id, json.dumps(prov), old_id))
+            self._event(old_id, old.verification_status, VS.SUPERSEDED, who.id, note or f"superseded by #{new_id}")
+            self.conn.execute(
+                "UPDATE memory_conflicts SET status='resolved', resolved_by=?, resolution=?, resolved_at=? "
+                "WHERE entry_a=? AND entry_b=? AND status='open'",
+                (who.id, f"#{old_id} superseded by #{new_id}", utcnow_iso(), a, b))
+            self._audit(who, "memory.superseded", old_id, old.project_id, superseded_by=new_id, note=note)
+        return self.get(old_id)
 
     def import_markdown_file(self, path: str | Path, scope: MemoryScope, category: str, key: str,
                              principal: Principal, project_id: Optional[int] = None) -> MemoryEntry:
         """Create-or-update an entry from a Markdown file inside the allowed import folders."""
         if self.fs is None:
             raise ConfigurationError("MemoryManager has no FileAccessPolicy; imports are disabled")
-        safe = self.fs.resolve("import", path, must_be="file", suffixes={".md"}, max_bytes=MAX_IMPORT_BYTES)
+        if getattr(self, "policy", None) is None:
+            raise ConfigurationError("MemoryManager has no policy engine; imports are disabled")
+        safe = self.policy.resolve_path(principal, "import", path, project_id=project_id, must_be="file",
+                                        suffixes={".md"}, max_bytes=MAX_IMPORT_BYTES)
         text = safe.read_text(encoding="utf-8")
         existing = self.find(scope, category, key, project_id=project_id)
         if existing:
@@ -212,25 +316,89 @@ class MemoryManager:
         where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
         return [_entry(r) for r in self.conn.execute(f"SELECT * FROM memory_entries{where} ORDER BY id", args)]
 
-    def search(self, text: str, project_id: Optional[int] = None, agent_id: Optional[str] = None,
-               include_studio: bool = True, unverified_only: bool = False) -> list[MemoryEntry]:
-        like = like_pattern(text)
-        visible, vargs = [], []
+    def retrieve(self, *, project_id: Optional[int] = None, agent_id: Optional[str] = None,
+                 scope: Optional[MemoryScope] = None, category: Optional[str] = None, keyword: Optional[str] = None,
+                 task_id: Optional[int] = None, min_verification: Optional[VS] = None,
+                 statuses: Optional[list[VS]] = None, trust_level: Optional[str] = None, version: Optional[int] = None,
+                 include_studio: bool = True, include_superseded: bool = False, include_expired: bool = False,
+                 recent_first: bool = True, limit: int = 20, principal=None) -> list[MemoryEntry]:
+        """The single retrieval path. Pass the caller's verified `principal` (dashboard, services acting for a person) to
+        enforce project membership; in-process infrastructure (runtime context building) may omit it. Visibility = studio (optional) + the given project and/or agent ONLY, so one
+        project's private memory is never returned for another. With a keyword, results are ranked by FTS5 bm25."""
+        if principal is not None and project_id is not None and getattr(self, "policy", None) is not None:
+            self.policy.enforce("data", "read_memory", principal=principal, project_id=project_id,
+                                attrs={"scope": "project", "memory_project_id": project_id})
+        visible, args = [], []
         if include_studio:
-            visible.append("scope='studio'")
+            visible.append("m.scope='studio'")
         if project_id is not None:
-            visible.append("(scope='project' AND project_id=?)")
-            vargs.append(project_id)
+            visible.append("(m.scope='project' AND m.project_id=?)")
+            args.append(project_id)
         if agent_id is not None:
-            visible.append("(scope='agent' AND agent_id=?)")
-            vargs.append(agent_id)
+            visible.append("(m.scope='agent' AND m.agent_id=?)")
+            args.append(agent_id)
         if not visible:
             return []
-        q = ("SELECT * FROM memory_entries WHERE (key LIKE ? ESCAPE '!' OR title LIKE ? ESCAPE '!' "
-             "OR content LIKE ? ESCAPE '!' OR tags LIKE ? ESCAPE '!') AND (" + " OR ".join(visible) + ")")
-        if unverified_only:
-            q += " AND trust='ai_unverified'"
-        return [_entry(r) for r in self.conn.execute(q + " ORDER BY id", [like] * 4 + vargs)]
+        sql = "SELECT m.* FROM memory_entries m"
+        where = ["(" + " OR ".join(visible) + ")"]
+        order = "m.updated_at DESC, m.id DESC" if recent_first else "m.updated_at ASC, m.id ASC"
+        if keyword is not None:
+            q = fts_query(keyword)
+            if q is None:
+                return []
+            sql += " JOIN memory_fts f ON f.rowid = m.id"
+            where.append("memory_fts MATCH ?")
+            args.append(q)
+            order = "bm25(memory_fts), " + order
+        if scope:
+            where.append("m.scope=?")
+            args.append(MemoryScope(scope).value)
+        if category:
+            where.append("m.category=?")
+            args.append(category)
+        if task_id is not None:
+            where.append("EXISTS (SELECT 1 FROM json_each(m.related_tasks) WHERE value=?)")
+            args.append(task_id)
+        if trust_level:
+            where.append("m.trust=?")
+            args.append(trust_level)
+        if version is not None:
+            where.append("m.version=?")
+            args.append(version)
+        if min_verification is not None:
+            ok = [s.value for s, r in _RANK.items() if r >= _RANK[min_verification]]
+            where.append(f"m.verification_status IN ({','.join('?' * len(ok))})")
+            args += ok
+        if statuses:
+            where.append(f"m.verification_status IN ({','.join('?' * len(statuses))})")
+            args += [VS(s).value for s in statuses]
+        if not include_superseded:
+            where.append("m.verification_status<>'superseded'")
+        if not include_expired:
+            where.append("(m.expires_at IS NULL OR m.expires_at > ?)")
+            args.append(utcnow_iso())
+        rows = self.conn.execute(f"{sql} WHERE {' AND '.join(where)} ORDER BY {order} LIMIT ?",
+                                 [*args, max(1, min(limit, 200))]).fetchall()
+        return [_entry(r) for r in rows]
+
+    def search(self, text: str, project_id: Optional[int] = None, agent_id: Optional[str] = None,
+               include_studio: bool = True, unverified_only: bool = False) -> list[MemoryEntry]:
+        """Keyword search (FTS5). `unverified_only` = nothing a human has reviewed yet."""
+        return self.retrieve(project_id=project_id, agent_id=agent_id, keyword=text, include_studio=include_studio,
+                             statuses=[VS.UNVERIFIED, VS.AGENT_GENERATED] if unverified_only else None,
+                             include_superseded=True, include_expired=True, recent_first=False, limit=200)
+
+    def semantic_search(self, text: str, **kw) -> list[MemoryEntry]:
+        """Interface only: needs an EmbeddingProvider. Raises ProviderDisabled while none is configured."""
+        self.semantic.embed([text])
+        raise ProviderDisabled("semantic retrieval is not implemented")
+
+    def due_for_review(self, now: Optional[str] = None, project_id: Optional[int] = None) -> list[MemoryEntry]:
+        q, a = ("SELECT * FROM memory_entries WHERE review_after IS NOT NULL AND review_after <= ? "
+                "AND verification_status<>'superseded'"), [now or utcnow_iso()]
+        if project_id is not None:
+            q, a = q + " AND (project_id=? OR scope='studio')", [*a, project_id]
+        return [_entry(r) for r in self.conn.execute(q + " ORDER BY review_after", a)]
 
     def history(self, entry_id: int) -> list[MemoryVersion]:
         self.get(entry_id)
@@ -247,13 +415,103 @@ class MemoryManager:
                 return v
         raise NotFoundError(f"entry {entry_id} has no version {version}")
 
+    def verification_history(self, entry_id: int) -> list[dict]:
+        self.get(entry_id)
+        return [dict(r) for r in self.conn.execute(
+            "SELECT from_status, to_status, actor, note, at FROM memory_verification_events WHERE entry_id=? ORDER BY id",
+            (entry_id,))]
+
+    # --------------------------------------------------------------- conflicts
     def find_conflicts(self, scope: MemoryScope = MemoryScope.PROJECT,
                        project_id: Optional[int] = None) -> list[list[MemoryEntry]]:
+        """Heuristic view (same title, different content) over live entries, computed on demand."""
         groups: dict[str, list[MemoryEntry]] = {}
         for e in self.list(scope=scope, project_id=project_id):
-            if e.title.strip():
+            if e.title.strip() and e.verification_status != VS.SUPERSEDED:
                 groups.setdefault(e.title.strip().lower(), []).append(e)
         return [g for g in groups.values() if len(g) > 1 and len({x.content for x in g}) > 1]
+
+    def _detect_conflicts(self, entry_id: int, actor) -> None:
+        e = self.get(entry_id)
+        if not e.title.strip() or e.verification_status == VS.SUPERSEDED:
+            return
+        rows = self.conn.execute(
+            """SELECT id, content FROM memory_entries WHERE scope=? AND IFNULL(project_id,0)=? AND IFNULL(agent_id,'')=?
+               AND LOWER(title)=LOWER(?) AND id<>? AND verification_status<>'superseded'""",
+            (e.scope.value, e.project_id or 0, e.agent_id or "", e.title.strip(), entry_id)).fetchall()
+        for r in rows:
+            if r["content"] == e.content:
+                continue
+            a, b = sorted((entry_id, r["id"]))
+            cur = self.conn.execute(
+                """INSERT OR IGNORE INTO memory_conflicts (scope,project_id,agent_id,entry_a,entry_b,kind,description,
+                   status,detected_at) VALUES (?,?,?,?,?,?,?,'open',?)""",
+                (e.scope.value, e.project_id, e.agent_id, a, b, "title_content_mismatch",
+                 f"entries #{a} and #{b} share the title '{e.title.strip()}' but their content differs", utcnow_iso()))
+            if cur.rowcount:
+                self._audit(actor, "memory.conflict_detected", cur.lastrowid, e.project_id, entries=[a, b])
+
+    def conflicts(self, project_id: Optional[int] = None, status: Optional[str] = "open") -> list[MemoryConflict]:
+        q, a = "SELECT * FROM memory_conflicts WHERE 1=1", []
+        if project_id is not None:
+            q, a = q + " AND (project_id=? OR project_id IS NULL)", [*a, project_id]
+        if status:
+            q, a = q + " AND status=?", [*a, status]
+        return [MemoryConflict(**dict(r)) for r in self.conn.execute(q + " ORDER BY id", a)]
+
+    def conflict_report(self, project_id: Optional[int] = None, status: Optional[str] = "open") -> list[dict]:
+        """Structured report for human review: both versions side by side with their trust and a recommendation."""
+        out = []
+        for c in self.conflicts(project_id, status):
+            sides = []
+            for eid in (c.entry_a, c.entry_b):
+                e = self.get(eid)
+                sides.append({"id": e.id, "category": e.category, "key": e.key, "title": e.title, "version": e.version,
+                              "verification_status": e.verification_status.value, "trust": e.trust,
+                              "author": e.provenance.get("principal"), "updated_at": e.updated_at,
+                              "content_excerpt": e.content[:300]})
+            ranks = [_RANK[VS(s["verification_status"])] for s in sides]
+            if ranks[0] == ranks[1]:
+                rec = "Both entries have the same verification level: a human must decide which one is canonical."
+            else:
+                keep = sides[0] if ranks[0] > ranks[1] else sides[1]
+                rec = (f"Entry #{keep['id']} has the higher verification level ({keep['verification_status']}); "
+                       "keeping it is the likely resolution, but a human must confirm.")
+            out.append({"conflict_id": c.id, "scope": c.scope, "project_id": c.project_id, "kind": c.kind,
+                        "description": c.description, "status": c.status, "detected_at": c.detected_at,
+                        "entries": sides, "recommendation": rec})
+        return out
+
+    def resolve_conflict(self, conflict_id: int, principal: Principal, keep_entry_id: int, note: str = "") -> MemoryConflict:
+        """A human keeps one side; the other is superseded (history preserved). Nothing is deleted."""
+        who = self.identity.require_human(principal, Permission.VERIFY_MEMORY)
+        row = self.conn.execute("SELECT * FROM memory_conflicts WHERE id=?", (conflict_id,)).fetchone()
+        if row is None:
+            raise NotFoundError(f"conflict {conflict_id} not found")
+        c = MemoryConflict(**dict(row))
+        if c.status != "open":
+            raise ValidationFailed(f"conflict {conflict_id} is already {c.status}")
+        if keep_entry_id not in (c.entry_a, c.entry_b):
+            raise ValidationFailed("keep_entry_id must be one of the conflicting entries")
+        other = c.entry_b if keep_entry_id == c.entry_a else c.entry_a
+        with transaction(self.conn):
+            self.supersede(other, keep_entry_id, who, note or f"conflict {conflict_id} resolved")
+            self.conn.execute("UPDATE memory_conflicts SET resolution=? WHERE id=?",
+                              (f"kept #{keep_entry_id}: {note}".strip(), conflict_id))
+        return MemoryConflict(**dict(self.conn.execute("SELECT * FROM memory_conflicts WHERE id=?", (conflict_id,)).fetchone()))
+
+    def dismiss_conflict(self, conflict_id: int, principal: Principal, note: str) -> MemoryConflict:
+        who = self.identity.require_human(principal, Permission.VERIFY_MEMORY)
+        if not note.strip():
+            raise ValidationFailed("a reason is required to dismiss a conflict")
+        with transaction(self.conn):
+            res = self.conn.execute(
+                "UPDATE memory_conflicts SET status='dismissed', resolved_by=?, resolution=?, resolved_at=? "
+                "WHERE id=? AND status='open'", (who.id, note.strip(), utcnow_iso(), conflict_id))
+            if res.rowcount != 1:
+                raise ValidationFailed(f"conflict {conflict_id} is not open")
+            self._audit(who, "memory.conflict_dismissed", conflict_id, None, note=note.strip())
+        return MemoryConflict(**dict(self.conn.execute("SELECT * FROM memory_conflicts WHERE id=?", (conflict_id,)).fetchone()))
 
     # ---------------------------------------------------------------- helpers
     def _record_version(self, entry_id, version, title, content, author, note, prov) -> None:
@@ -262,6 +520,12 @@ class MemoryManager:
                VALUES (?,?,?,?,?,?,?,?)""",
             (entry_id, version, title, content, author, note, json.dumps(prov), utcnow_iso()))
 
-    def _audit(self, actor, action, entry_id, **details) -> None:
+    def _event(self, entry_id: int, frm, to, actor: str, note: str) -> None:
+        self.conn.execute(
+            "INSERT INTO memory_verification_events (entry_id,from_status,to_status,actor,note,at) VALUES (?,?,?,?,?,?)",
+            (entry_id, frm.value if frm else None, to.value, actor, note, utcnow_iso()))
+
+    def _audit(self, actor, action, entity_id, project_id=None, **details) -> None:
         if self.audit:
-            self.audit.log(actor, action, "memory", str(entry_id), category="memory", details=details)
+            self.audit.log(actor, action, "memory", str(entity_id), category="memory", details=details,
+                           project_id=project_id)

@@ -28,3 +28,13 @@ permissions:
 - write_docs
 status: active
 version: 1.0.0
+capabilities:
+- art-direction
+- asset-specification
+- visual-review
+required_context:
+- Vision pillars
+- Technical limits for assets
+quality_requirements:
+- Style guide is concrete enough to brief an artist
+- Asset specs include sizes, formats and budgets

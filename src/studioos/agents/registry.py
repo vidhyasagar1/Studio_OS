@@ -1,9 +1,11 @@
-"""Agent registry: validate, register, look up, (de)activate agent definitions.
+"""Agent registry: validate, register, version, look up, and manage agent definitions.
 
-Registering an agent records a *definition*. It does not start any AI process.
+Registering an agent records a *definition*. It does not start any AI process. Lifecycle state
+(REGISTERED/READY/BUSY/PAUSED/DISABLED/ERROR) is managed by `LifecycleManager`.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 from pathlib import Path
@@ -14,18 +16,26 @@ from pydantic import ValidationError
 
 from ..core.database import transaction, utcnow_iso
 from ..core.exceptions import NotFoundError, PermissionDenied, ValidationFailed
-from ..core.models import AgentStatus
+from ..core.identity import Actor, actor_name
+from ..core.models import AgentRecord, AgentState, AgentStatus
 from ..core.permissions import AgentPermission
+from .lifecycle import LifecycleManager
 from .schemas import AgentDefinition
 
 MAX_DEFINITION_BYTES = 200_000
 
 
+def _hash(d: AgentDefinition) -> str:
+    return hashlib.sha256(d.model_dump_json(exclude={"status"}).encode("utf-8")).hexdigest()[:16]
+
+
 class AgentRegistry:
-    def __init__(self, conn: sqlite3.Connection, definitions_dir: Optional[Path] = None, audit=None):
+    def __init__(self, conn: sqlite3.Connection, definitions_dir: Optional[Path] = None, audit=None, identity=None):
         self.conn = conn
         self.definitions_dir = Path(definitions_dir) if definitions_dir else None
         self.audit = audit
+        self.identity = identity
+        self.lifecycle = LifecycleManager(conn, audit, identity)
 
     # ---- loading / validation
     def load_definition_file(self, path: Path) -> AgentDefinition:
@@ -51,7 +61,8 @@ class AgentRegistry:
         try:
             return AgentDefinition(**data)
         except ValidationError as e:
-            raise ValidationFailed(f"{path.name}: {e}") from e
+            problems = "; ".join(f"{'.'.join(str(x) for x in err['loc'])}: {err['msg']}" for err in e.errors())
+            raise ValidationFailed(f"{path.name}: invalid agent definition ({problems})") from e
 
     def load_directory(self, directory: Optional[Path] = None, actor: str = "system") -> list[AgentDefinition]:
         base = Path(directory or self.definitions_dir or "")
@@ -65,9 +76,8 @@ class AgentRegistry:
         return [self.register(d, actor=actor) for d in defs]
 
     # ---- registration / lookup
-    def register(self, definition: AgentDefinition, actor: str = "system") -> AgentDefinition:
+    def register(self, definition: AgentDefinition, actor: Actor = "system") -> AgentDefinition:
         existing = self.conn.execute("SELECT status FROM agents WHERE id=?", (definition.id,)).fetchone()
-        # re-registering keeps an operator-chosen status instead of resetting it
         status = existing["status"] if existing else definition.status.value
         stored = definition.model_copy(update={"status": AgentStatus(status)})
         with transaction(self.conn):
@@ -81,9 +91,17 @@ class AgentRegistry:
                 (stored.id, stored.name, stored.department, stored.role, stored.mission,
                  stored.version, status, stored.instructions_file or "",
                  stored.model_dump_json(), utcnow_iso()))
+            cur = self.conn.execute(
+                "INSERT OR IGNORE INTO agent_versions (agent_id,version,content_hash,definition,recorded_by,at) "
+                "VALUES (?,?,?,?,?,?)", (stored.id, stored.version, _hash(stored), stored.model_dump_json(),
+                                         actor_name(actor), utcnow_iso()))
             if self.audit:
                 self.audit.log(actor, "agent.registered", "agent", stored.id, category="agent",
-                               details={"version": stored.version, "updated": bool(existing)})
+                               details={"version": stored.version, "updated": bool(existing),
+                                        "new_version_recorded": cur.rowcount == 1})
+            if not existing:                                  # a brand-new agent leaves REGISTERED immediately
+                to = AgentState.READY if definition.status == AgentStatus.ACTIVE else AgentState.DISABLED
+                self.lifecycle.transition(stored.id, to, "system:registry", "definition loaded", trusted=True)
         return self.get(definition.id)
 
     def get(self, agent_id: str) -> AgentDefinition:
@@ -93,7 +111,11 @@ class AgentRegistry:
         d = AgentDefinition(**json.loads(r["definition"]))
         return d.model_copy(update={"status": AgentStatus(r["status"])})
 
-    def list(self, status: Optional[AgentStatus] = None, department: Optional[str] = None) -> list[AgentDefinition]:
+    def get_record(self, agent_id: str) -> AgentRecord:
+        return self.lifecycle.record(agent_id)
+
+    def list(self, status: Optional[AgentStatus] = None, department: Optional[str] = None,
+             state: Optional[AgentState] = None) -> list[AgentDefinition]:
         clauses, args = [], []
         if status:
             clauses.append("status=?")
@@ -101,25 +123,34 @@ class AgentRegistry:
         if department:
             clauses.append("department=?")
             args.append(department)
+        if state:
+            clauses.append("lifecycle_state=?")
+            args.append(state.value)
         where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
         ids = [r[0] for r in self.conn.execute(f"SELECT id FROM agents{where} ORDER BY id", args)]
         return [self.get(i) for i in ids]
 
-    # ---- activation
-    def _set_status(self, agent_id: str, status: AgentStatus, actor: str) -> AgentDefinition:
+    def list_records(self) -> list[AgentRecord]:
+        return [self.lifecycle.record(r[0]) for r in self.conn.execute("SELECT id FROM agents ORDER BY id")]
+
+    def versions(self, agent_id: str) -> list[dict]:
         self.get(agent_id)
-        with transaction(self.conn):
-            self.conn.execute("UPDATE agents SET status=?, updated_at=? WHERE id=?",
-                              (status.value, utcnow_iso(), agent_id))
-            if self.audit:
-                self.audit.log(actor, f"agent.{status.value}", "agent", agent_id, category="agent")
-        return self.get(agent_id)
+        return [dict(r) for r in self.conn.execute(
+            "SELECT version, content_hash, recorded_by, at FROM agent_versions WHERE agent_id=? ORDER BY id", (agent_id,))]
 
-    def activate(self, agent_id: str, actor: str = "human") -> AgentDefinition:
-        return self._set_status(agent_id, AgentStatus.ACTIVE, actor)
+    # ---- lifecycle (restrictive moves are open; restoring capability needs a verified human)
+    def activate(self, agent_id: str, actor: Actor = "human", reason: str = "activated") -> AgentRecord:
+        """Enable a disabled/paused/errored agent. Needs a verified human with `operate`."""
+        return self.lifecycle.transition(agent_id, AgentState.READY, actor, reason)
 
-    def deactivate(self, agent_id: str, actor: str = "human") -> AgentDefinition:
-        return self._set_status(agent_id, AgentStatus.INACTIVE, actor)
+    def deactivate(self, agent_id: str, actor: Actor = "human", reason: str = "deactivated") -> AgentRecord:
+        return self.lifecycle.transition(agent_id, AgentState.DISABLED, actor, reason)
+
+    def pause(self, agent_id: str, actor: Actor = "human", reason: str = "paused") -> AgentRecord:
+        return self.lifecycle.transition(agent_id, AgentState.PAUSED, actor, reason)
+
+    def resume(self, agent_id: str, actor: Actor = "human", reason: str = "resumed") -> AgentRecord:
+        return self.lifecycle.transition(agent_id, AgentState.READY, actor, reason)
 
     # ---- instructions / permissions
     def instructions(self, agent_id: str) -> str:

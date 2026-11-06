@@ -152,19 +152,19 @@ def test_unity_validation_is_confined(orch, sandbox):
     (proj / "Assets").mkdir(parents=True)
     (proj / "ProjectSettings").mkdir()
     (proj / "ProjectSettings" / "ProjectVersion.txt").write_text("m_EditorVersion: 2022.3.28f1\n")
-    assert orch.unity_validate(str(proj)).valid
-    assert "cs_files" in orch.unity_inspect(str(proj))
+    assert orch.unity_validate(str(proj), orch.people.owner).valid
+    assert "cs_files" in orch.unity_inspect(str(proj), orch.people.owner)
     outside_proj = sandbox.outside / "Other"
     (outside_proj / "Assets").mkdir(parents=True)
     (outside_proj / "ProjectSettings").mkdir()
     (outside_proj / "ProjectSettings" / "ProjectVersion.txt").write_text("m_EditorVersion: 2022.3.28f1\n")
     for fn in (orch.unity_validate, orch.unity_inspect):
         with pytest.raises(PermissionDenied):
-            fn(str(outside_proj))
+            fn(str(outside_proj), orch.people.owner)
         with pytest.raises(PermissionDenied):
-            fn(str(proj / ".." / ".." / "outside" / "Other"))
+            fn(str(proj / ".." / ".." / "outside" / "Other"), orch.people.owner)
         with pytest.raises(PermissionDenied):
-            fn("C:\\Windows")
+            fn("C:\\Windows", orch.people.owner)
 
 
 def test_xml_ingestion_is_confined(orch, sandbox):
@@ -174,13 +174,13 @@ def test_xml_ingestion_is_confined(orch, sandbox):
     (sandbox.evidence / "r.xml").write_text(xml)
     (sandbox.evidence / "r.txt").write_text(xml)
     with pytest.raises(PermissionDenied):
-        orch.unity.ingest_test_results(p.id, sandbox.outside / "r.xml", "Vidhya")
-    with pytest.raises(ValidationFailed, match="not allowed"):
-        orch.unity.ingest_test_results(p.id, sandbox.evidence / "r.txt", "Vidhya")
-    assert orch.unity.ingest_test_results(p.id, sandbox.evidence / "r.xml", "Vidhya").passed == 1
+        orch.unity.ingest_test_results(p.id, sandbox.outside / "r.xml", orch.people.owner)
+    with pytest.raises(PermissionDenied, match="not allowed"):          # the policy door reports path-policy refusals
+        orch.unity.ingest_test_results(p.id, sandbox.evidence / "r.txt", orch.people.owner)
+    assert orch.unity.ingest_test_results(p.id, sandbox.evidence / "r.xml", orch.people.owner).passed == 1
     (sandbox.evidence / "huge.xml").write_bytes(b"<a>" + b"x" * 20_000_001)
-    with pytest.raises(ValidationFailed, match="too large"):
-        orch.unity.ingest_test_results(p.id, sandbox.evidence / "huge.xml", "Vidhya")
+    with pytest.raises(PermissionDenied, match="too large"):
+        orch.unity.ingest_test_results(p.id, sandbox.evidence / "huge.xml", orch.people.owner)
 
 
 def test_markdown_import_is_confined(orch, sandbox):
@@ -200,7 +200,7 @@ def test_build_evidence_is_confined_and_not_an_existence_oracle(orch, sandbox):
     real_msg = missing_msg = ""
     for target, label in ((sandbox.outside / "build.log", "real"), (sandbox.outside / "nope.log", "missing")):
         with pytest.raises(PermissionDenied) as e:
-            orch.unity.record_build(p.id, "1", "failed", "Vidhya", evidence_path=str(target))
+            orch.unity.record_build(p.id, "1", "failed", orch.people.owner, evidence_path=str(target))
         if label == "real":
             real_msg = str(e.value)
         else:
@@ -214,5 +214,32 @@ def test_cli_unity_check_rejects_outside_roots(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("STUDIOOS_LOG_DIR", str(tmp_path / "l"))
     monkeypatch.setenv("STUDIOOS_UNITY_ROOTS", str(tmp_path / "unity_ok"))
     (tmp_path / "unity_ok").mkdir()
+    from studioos.core.database import init_db
+    from studioos.core.identity import IdentityService
+    from tests.conftest import PASSPHRASE
+    c = init_db(tmp_path / "c.db")
+    IdentityService(c).create_operator("Vidhya", "owner", PASSPHRASE)       # the CLI now needs a signed-in operator
+    c.close()
+    monkeypatch.setenv("STUDIOOS_OPERATOR", "Vidhya")
+    monkeypatch.setenv("STUDIOOS_OPERATOR_PASSPHRASE", PASSPHRASE)
     assert main(["unity-check", str(tmp_path)]) == 1
     assert "outside the allowed folders" in capsys.readouterr().err
+
+
+def test_dashboard_is_configured_to_listen_on_localhost_only():
+    """Streamlit binds every interface by default; the dashboard has no TLS/remote hardening, so it must not."""
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2]
+    cfg = (root / ".streamlit" / "config.toml").read_text(encoding="utf-8")
+    assert 'address = "localhost"' in cfg
+    for script in ("run_dashboard.bat", "run_dashboard.sh"):
+        assert "--server.address localhost" in (root / "scripts" / script).read_text(encoding="utf-8")
+
+
+def test_path_resolution_needs_a_verified_principal(orch, sandbox):
+    """The policy door refuses name strings, None and agents before any path is looked at."""
+    (sandbox.unity / "G" / "Assets").mkdir(parents=True)
+    for who in ("Vidhya", None, orch.agent_principal("qa_engineer")):
+        with pytest.raises(Exception) as e:
+            orch.policy.resolve_path(who, "unity", str(sandbox.unity / "G"), must_be="dir")
+        assert type(e.value).__name__ in ("AuthenticationError", "PermissionDenied")

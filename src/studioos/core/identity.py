@@ -143,7 +143,9 @@ class IdentityService:
 
     def _log(self, actor, action: str, entity_id: str = "", **details) -> None:
         if self.audit:
-            self.audit.log(actor, action, "operator", entity_id, category="security", details=details)
+            denied = action in ("auth.failed", "auth.locked_out", "auth.denied")
+            self.audit.log(actor, action, "operator", entity_id, category="security", details=details,
+                           result="denied" if denied else "success")
 
     # ------------------------------------------------------------ operators
     def operator_count(self) -> int:

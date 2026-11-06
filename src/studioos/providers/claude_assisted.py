@@ -5,7 +5,7 @@ call any API, read auth tokens, or automate background Claude Code sessions.
 """
 from __future__ import annotations
 
-from ..core.models import ExecutionStatus
+from ..core.models import ExecutionStatus, ProviderStatus
 from .base import AIProvider, ProviderRequest, ProviderResult
 
 
@@ -13,6 +13,9 @@ class ClaudeAssistedProvider(AIProvider):
     name = "claude_assisted"
     description = ("Prepares a brief for a human to run in interactive Claude Code; the result is "
                    "attested by that human afterwards. No API or background automation.")
+
+    def status_reason(self) -> str:
+        return "human-in-the-loop: prepares a brief; a person runs Claude Code and attests the result"
 
     def execute(self, request: ProviderRequest) -> ProviderResult:
         return ProviderResult(

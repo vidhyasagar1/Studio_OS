@@ -30,3 +30,14 @@ permissions:
 - read_repo
 status: active
 version: 1.0.0
+capabilities:
+- architecture-design
+- technical-risk-review
+- performance-budgeting
+- standards-definition
+required_context:
+- Design documents
+- Platform targets and constraints
+quality_requirements:
+- Trade-offs are recorded
+- Performance budgets are measurable

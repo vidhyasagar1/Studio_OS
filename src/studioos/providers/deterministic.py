@@ -62,6 +62,9 @@ class DeterministicProvider(AIProvider):
         self._handlers: dict[str, Handler] = {"scaffold": scaffold_handler}
         self._isolated: dict[str, str] = {}
 
+    def status_reason(self) -> str:
+        return "runs registered template handlers only; produces no AI output"
+
     def register_handler(self, name: str, handler: Handler) -> None:
         self._handlers[name] = handler
 

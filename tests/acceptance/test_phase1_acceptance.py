@@ -17,8 +17,9 @@ AGENT_IDS = {"ceo_studio_director", "research_agent", "creative_director", "game
 DOCS = ["README.md", "CLAUDE.md", "docs/ARCHITECTURE.md", "docs/PROJECT_STATUS.md", "docs/ROADMAP.md",
         "docs/DECISIONS.md", "docs/CHANGELOG.md", "docs/HANDOVER.md", "docs/SECURITY.md", "docs/USER_GUIDE.md"]
 SCRIPTS = ["setup.bat", "health_check.bat", "run_dashboard.bat", "run_tests.bat"]
-PAGE_TITLES = ["Studio Overview", "Agent Workforce", "Projects", "Task Management", "Workflow Management",
-               "Approval Center", "Budget Management", "Studio Memory", "Quality Reports", "Settings"]
+PAGE_TITLES = ["Studio Overview", "Projects", "AI Workforce", "Task Management", "Workflow Management",
+               "Governance and Approvals", "Budget and Finance", "Studio Memory", "Production and Unity",
+               "Reports and Settings", "Scheduler and Studio Director"]
 
 
 def test_core_and_database_initialize_and_are_healthy(orch):
@@ -127,18 +128,18 @@ def test_required_documents_and_scripts_exist():
 
 def test_documentation_matches_actual_functionality(conn):
     arch = (REPO / "docs/ARCHITECTURE.md").read_text(encoding="utf-8")
-    tables = [r[0] for r in conn.execute(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
+    tables = [r[0] for r in conn.execute(           # FTS5 creates internal shadow tables (memory_fts_*): not documented
+        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'memory_fts_%'")]
     for t in tables:
         assert t in arch, f"table {t} undocumented"
     assert f"({len(tables)} tables)" in arch
     guide = (REPO / "docs/USER_GUIDE.md").read_text(encoding="utf-8")
     for title in PAGE_TITLES:
         assert title in guide, title
-    from studioos.dashboard.views import (agents, approvals, budget, memory, overview, projects,
-                                          quality, settings, tasks, workflows)
-    assert all(hasattr(m, "render") for m in (agents, approvals, budget, memory, overview, projects,
-                                              quality, settings, tasks, workflows))
+    from studioos.dashboard.views import (agents, approvals, budget, memory, overview, production, projects,
+                                          quality, reports_settings, settings, tasks, workflows)
+    assert all(hasattr(m, "render") for m in (agents, approvals, budget, memory, overview, production, projects,
+                                              quality, reports_settings, settings, tasks, workflows))
     status = (REPO / "docs/PROJECT_STATUS.md").read_text(encoding="utf-8")
     assert "Known limitations" in status
     for aid in AGENT_IDS:

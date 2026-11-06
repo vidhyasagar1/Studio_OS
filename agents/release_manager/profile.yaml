@@ -30,3 +30,15 @@ permissions:
 - read_repo
 status: active
 version: 1.0.0
+capabilities:
+- versioning
+- release-checklists
+- depot-readiness-review
+- changelog-drafting
+required_context:
+- QA evidence
+- Build artifacts
+- Approval status
+quality_requirements:
+- Checklist items cite evidence
+- A production release always requires a human approval

@@ -1,6 +1,6 @@
 # Security
 
-Status: Phase 1.1 (governance hardening). This document separates what is **implemented and tested** from what is
+Status: Phase 1.1 hardening plus Phases 2-5 (see `SECURITY_REVIEW.md` for the review done before building them). This document separates what is **implemented and tested** from what is
 **planned** or **not covered**. If it is not in the first two sections, do not rely on it.
 
 ## 1. Threat model (what these controls are for)
@@ -121,6 +121,46 @@ elevates trust. Updates require the version you read (optimistic concurrency); v
   NUnit XML rejects DTD/entities; SQL is parameterised (the f-string SQL only joins fixed fragments); no network
   client exists; external AI API execution is disabled and unimplemented.
 
+## 6b. Controls added in Phases 2-5 (implemented and tested)
+* **Agent lifecycle authority.** Pausing/disabling an agent is open to anyone (fail-safe); re-enabling needs a verified
+  human with `operate`; the BUSY/READY/ERROR bookkeeping needs the trusted runtime (verified SYSTEM principal); agent
+  principals can never change any agent's state. State changes are compare-and-swap and recorded append-only.
+* **Execution.** Only a verified human operator or the scheduler/system may trigger execution (policy
+  `agent.execute_task`); agents cannot trigger their own. A provider that is not `AVAILABLE` is never called. Agent context is
+  labelled as data, contains only human-reviewed/verified memory, and outputs are validated for credential-looking strings.
+* **Messaging.** Only verified agent principals can send; messages are append-only, project-bounded and never change task,
+  budget or approval state; delegation goes through the task manager.
+* **Approvals.** Risk classification (cannot be lowered), evidence/reason for the new external categories, an owner threshold
+  for large spend/budget changes, revocation, and database-enforced immutability of requests and decisions.
+* **Budget.** Reservations and category limits; budget *revisions* need an approved `budget_change`; every rejection is
+  recorded. Spending is also blocked on projects that are not active (policy `spending.*`).
+* **Policy engine.** Default-deny; denials audited with `result=denied`. Some rules are wired (execution, scheduling,
+  spending, budget change) and some are evaluate-only (see `GOVERNANCE.md`).
+* **Memory.** Five verification statuses derived from the verified writer; authoritative (`human_verified`) entries cannot be
+  changed by agents or rewritten by raw SQL; FTS5 queries are built from quoted tokens only (no operator/SQL injection);
+  retrieval visibility is studio + the requested project/agent only.
+* **Scheduler.** Sequential, bounded, deduplicating, project-scoped; refuses agent callers; every decision recorded.
+* **Audit.** Entries carry `project_id` and `result`; authentication failures, lockouts, policy denials, refused approval
+  decisions and rejected expenditures are recorded as `denied`.
+* **Migrations.** Foreign-key-off rebuilds commit only if `foreign_key_check` is clean and roll back otherwise.
+
+## 6c. Controls added in Phases 6-8 (implemented and tested)
+* **Unity confinement:** registration only inside `STUDIOOS_UNITY_ROOTS` (links followed; `..`, UNC and relative paths refused), real Unity
+  folders only, no overlap, one per project; the registered path is re-validated on every use; asset files must lie inside that
+  project's folder. Inspection is read-only (tree-hash test).
+* **Subprocess safety:** Unity runs only when explicitly enabled and a fixed editor path exists; `shell=False`, argument lists with
+  allowlisted values, controlled cwd, timeout with process-tree kill, audit; success requires evidence. A test asserts the module
+  never uses `shell=True`/`os.system`.
+* **Execution modes:** `planning_only` blocks scheduler and Unity execution; unattended runs need `bounded_local` (owner-set), one
+  task per tick, local providers only. No unrestricted mode.
+* **Deliverables/gates/releases:** versions immutable, approved content frozen (service + trigger), reviews human-only, gates
+  evaluated from evidence by humans/system (never agents), release candidate only when every blocker is cleared, release approval is a
+  critical `production_release` approval consumed once, and `publish()` is always denied.
+* **Recovery:** bounded retries, no retry of policy/permanent failures, non-idempotent actions need an explicit human confirmation.
+* **Dashboard:** same escaping rules; the new pages are covered by the hostile-payload suite.
+Limits specific to these phases: operators are not scoped per project; C# inspection is regex-based; Unity execution is
+untested against a real editor; no browser-level test.
+
 ## 7. Known limitations and residual risks (read these)
 
 1. **In-process trust boundary.** Any Python code in the process can read the signing key, mint agent/system
@@ -139,7 +179,13 @@ elevates trust. Updates require the version you read (optimistic concurrency); v
    escaping was verified with AppTest, not a browser.
 7. **Application guards cannot stop a direct `git push`.** Enable GitHub branch protection on `main`.
 8. **Process-isolated handlers** must be importable by name; a killed handler may leave partial side effects on disk.
-9. Planned (Phase 2, **not implemented**): OS-user/SSO identity, process-separated agents, MFA, encryption at rest,
+9. **Phase 2-5 limits:** the policy engine is only partly the single enforcement point (several rules are evaluate-only);
+   a crashed execution leaves a `scheduled` row that blocks re-execution until a verified human closes it with
+   `ExecutionAdapter.abandon` (recovery reports it; it is never cleared automatically); `human_verified` memory is protected from rewrites but raw SQL can still *assign* that status;
+   `external_api_activation`, `external_data_transfer` and `external_communication` approvals exist as request types but no
+   feature consumes them (the features do not exist); thread-based handlers still cannot be force-stopped (only
+   process-isolated handlers can); the Studio Director and workflow selection are keyword rules, not AI.
+10. Planned (Phase 2, **not implemented**): OS-user/SSO identity, process-separated agents, MFA, encryption at rest,
    integer-cents ledger, signed releases, automated dependency/secret scanning in CI.
 
 ## 8. Original audit findings -> status
@@ -156,3 +202,10 @@ elevates trust. Updates require the version you read (optimistic concurrency); v
 | Timed-out handler thread keeps running | Honest reporting + process isolation | `tests/security/test_timeouts.py` |
 | (found during remediation) path policy was an existence oracle | Containment checked before existence | `test_filesystem.py` |
 | (found during remediation) Streamlit legacy `pages/` discovery crashed after any widget click | Package renamed `dashboard/views/` | `test_dashboard.py::test_full_app_sign_in_flow` |
+
+## 6d. Controls added in the continuation (implemented and tested)
+Project membership with five roles (separate from studio roles, audited, append-only history), project capability checks inside the policy
+engine, a single policy door for user-supplied paths, policy-enforced provider/git/record_build/project-status/memory-read decisions,
+immutable Unity run evidence, editor-executable allowlist, Unity runs tied to a task, an external-provider activation gate that cannot
+succeed, opt-in real-browser tests (XSS payloads, authentication, isolation, localhost binding). Limits: see `SECURITY_REVIEW.md`
+("Review 3") and the inventory of service-local checks in `GOVERNANCE.md`.

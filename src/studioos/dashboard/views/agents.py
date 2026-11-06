@@ -17,10 +17,13 @@ def render(o) -> None:
     stat = c2.selectbox("Status", ["All", "active", "inactive"], key="ag_stat")
     shown = [a for a in agents if (dept == "All" or a.department == dept)
              and (stat == "All" or a.status.value == stat)]
-    table([{"id": a.id, "name": a.name, "department": a.department, "role": a.role,
-            "version": a.version, "status": a.status.value,
-            "open tasks": len([t for t in o.tasks.list_tasks(assignee=a.id)
-                               if t.status.value not in ("completed", "cancelled")])} for a in shown])
+    rows = {r["id"]: r for r in o.insights.workforce()}
+    table([{"id": a.id, "name": a.name, "role": a.role, "department": a.department, "state": rows[a.id]["state"],
+            "current task": rows[a.id]["current_task"], "open tasks": rows[a.id]["open_tasks"],
+            "last execution": rows[a.id]["last_execution"], "executions": rows[a.id]["executions"],
+            "runs real AI": rows[a.id]["runs_real_ai"]} for a in shown])
+    st.caption("'Runs real AI' is always False: agents are definitions executed through providers; no model is called "
+               "autonomously. Provider availability is under Reports and Settings.")
     if not shown:
         return
     sel = st.selectbox("Agent", shown, format_func=lambda a: f"{a.name} ({a.id})", key="ag_sel")
@@ -32,12 +35,24 @@ def render(o) -> None:
     cols[1].markdown("**Required inputs**\n" + "\n".join(f"- {md_escape(x)}" for x in sel.required_inputs))
     cols[2].markdown("**Expected outputs**\n" + "\n".join(f"- {md_escape(x)}" for x in sel.expected_outputs))
     st.markdown("**Acceptance criteria**\n" + "\n".join(f"- {md_escape(x)}" for x in sel.acceptance_criteria))
+    st.markdown("**Capabilities:** " + ", ".join(f"`{c}`" for c in sel.capabilities))
     st.markdown("**Permissions:** " + ", ".join(f"`{p}`" for p in sel.permissions))
     st.caption("Agents can never hold purchase, publish, delete, release, protected-branch or approval permissions.")
+    with st.expander("Execution history"):
+        hist = o.conn.execute("SELECT id,task_id,provider,status,ai_executed,verified,created_at FROM executions "
+                              "WHERE agent_id=? ORDER BY id DESC LIMIT 25", (sel.id,)).fetchall()
+        table([dict(r) for r in hist], "This agent has never been executed.")
+    with st.expander("Provider status"):
+        table(o.insights.provider_status())
     with st.expander("Instructions"):
         plain(sel.instructions)
     actor = need_actor(o)
     if actor:
+        c1, c2 = st.columns(2)
+        if c1.button("Pause", key="ag_pause"):
+            run_action(lambda: o.agents.pause(sel.id, actor), f"{sel.id} paused")
+        if c2.button("Resume", key="ag_resume"):
+            run_action(lambda: o.agents.resume(sel.id, actor), f"{sel.id} resumed")
         if sel.status == AgentStatus.ACTIVE:
             if st.button("Deactivate", key="ag_off"):
                 if run_action(lambda: o.agents.deactivate(sel.id, actor), f"{sel.id} deactivated"):

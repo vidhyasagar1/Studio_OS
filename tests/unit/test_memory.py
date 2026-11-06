@@ -158,7 +158,7 @@ def test_trust_elevation_only_by_authorized_human(m):
     assert m.get(human.id).trust == "ai_unverified"
     ok = m.verify(human.id, p.approver)
     assert ok.trust == "human" and ok.provenance["verified_by"] == "Alice Approver"
-    with pytest.raises(ValidationFailed, match="only ai_unverified"):
+    with pytest.raises(ValidationFailed, match="already human_verified"):
         m.verify(human.id, p.approver)
     changes = m.o.audit.query(action_prefix="memory.provenance_changed")
     assert {(c.details["from_trust"], c.details["to_trust"]) for c in changes} == {

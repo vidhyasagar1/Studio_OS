@@ -27,3 +27,15 @@ permissions:
 - write_docs
 status: active
 version: 1.0.0
+capabilities:
+- mechanics-design
+- systems-design
+- balance-modelling
+- design-documentation
+required_context:
+- Vision pillars
+- Technical constraints and scope
+- Target platform (PC/Steam)
+quality_requirements:
+- Each system has testable acceptance criteria
+- Tuning values are exposed as data

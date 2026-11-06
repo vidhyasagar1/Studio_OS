@@ -41,19 +41,44 @@ def parse_nunit_results(path: Path) -> dict[str, int]:
     return {"total": total, "passed": passed, "failed": failed, "skipped": skipped}
 
 
-class UnityRecords:
-    def __init__(self, conn: sqlite3.Connection, tasks, audit=None, identity=None, fs=None):
-        self.conn, self.tasks, self.audit, self.identity, self.fs = conn, tasks, audit, identity, fs
+def parse_nunit_failures(path: Path, limit: int = 10) -> list[dict]:
+    """Names and (truncated) messages of failed test cases, from a result file that parse_nunit_results accepts."""
+    path = Path(path)
+    parse_nunit_results(path)                                  # same size/DTD/shape validation first
+    root = ET.fromstring(path.read_bytes())
+    out = []
+    for case in root.iter("test-case"):
+        if case.attrib.get("result") == "Failed":
+            msg = case.findtext("failure/message") or ""
+            out.append({"name": case.attrib.get("fullname") or case.attrib.get("name", "?"), "message": " ".join(msg.split())[:300]})
+            if len(out) >= limit:
+                break
+    return out
 
-    def _safe_file(self, raw, suffixes: set[str], max_bytes: int, non_empty: bool = False) -> Path:
+
+class UnityRecords:
+    def __init__(self, conn: sqlite3.Connection, tasks, audit=None, identity=None, fs=None, policy=None):
+        self.conn, self.tasks, self.audit, self.identity, self.fs = conn, tasks, audit, identity, fs
+        self.policy = policy
+
+    def _safe_file(self, raw, suffixes: set[str], max_bytes: int, principal, project_id: int,
+                   non_empty: bool = False) -> Path:
         if self.fs is None:
             raise ConfigurationError("UnityRecords has no FileAccessPolicy; file access is disabled")
-        return self.fs.resolve("evidence", raw, must_be="file", suffixes=suffixes, max_bytes=max_bytes,
-                               non_empty=non_empty)
+        if self.policy is None:
+            raise ConfigurationError("UnityRecords has no policy engine; file access is disabled")
+        return self.policy.resolve_path(principal, "evidence", raw, project_id=project_id, must_be="file",
+                                        suffixes=suffixes, max_bytes=max_bytes, non_empty=non_empty)
+
+    def _enforce(self, principal, project_id: int, resource: str) -> None:
+        if self.policy is None:
+            raise ConfigurationError("UnityRecords has no policy engine; recording is disabled")
+        self.policy.enforce("unity", "record_build", principal=principal, project_id=project_id, resource=resource)
 
     def ingest_test_results(self, project_id: int, xml_path, ingested_by: Actor) -> UnityTestRun:
         self.tasks.get_project(project_id)
-        xml_path = self._safe_file(xml_path, {".xml"}, MAX_XML_BYTES)
+        self._enforce(ingested_by, project_id, "tests")
+        xml_path = self._safe_file(xml_path, {".xml"}, MAX_XML_BYTES, ingested_by, project_id)
         counts = parse_nunit_results(xml_path)
         with transaction(self.conn):
             cur = self.conn.execute(
@@ -77,6 +102,7 @@ class UnityRecords:
         """Track a build. 'succeeded' requires a VERIFIED human recorder AND an evidence file inside
         the allowed evidence folders (existing, non-empty, .log/.txt/.xml/.json)."""
         self.tasks.get_project(project_id)
+        self._enforce(recorded_by, project_id, f"build:{status}")
         if status not in BUILD_STATUSES:
             raise ValidationFailed(f"status must be one of {BUILD_STATUSES}")
         if not version.strip():
@@ -93,7 +119,7 @@ class UnityRecords:
                                        "(e.g. the Unity build log); nothing is claimed without evidence")
         if evidence_path:
             evidence = self._safe_file(evidence_path, {".log", ".txt", ".xml", ".json"}, 50_000_000,
-                                       non_empty=(status == "succeeded"))
+                                       recorded_by, project_id, non_empty=(status == "succeeded"))
         with transaction(self.conn):
             cur = self.conn.execute(
                 """INSERT INTO unity_builds (project_id,version,platform,status,evidence_path,recorded_by,notes,created_at)

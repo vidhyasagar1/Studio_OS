@@ -239,10 +239,15 @@ def test_budget_approval_needs_authority_and_never_goes_below_spend(fin):
     actual(o, p.id, 70, "a", spend_approval(o, p.id, 70))
     with pytest.raises(BudgetError, match="below actual"):
         o.budget.set_approved_budget(p.id, 50, o.people.approver)
-    assert o.budget.set_approved_budget(p.id, 150, o.people.approver).remaining == 80.0
+    with pytest.raises(ApprovalRequired, match="budget_change"):               # a revision needs its own approval
+        o.budget.set_approved_budget(p.id, 150, o.people.approver)
+    change = o.approvals.request(AC.BUDGET_CHANGE, "raise budget", "agent:ceo_studio_director", project_id=p.id,
+                                 max_amount=150, currency="USD", details="scope grew", evidence=["design doc v2"])
+    o.approvals.decide(change.id, True, o.people.approver)
+    assert o.budget.set_approved_budget(p.id, 150, o.people.approver, approval_id=change.id).remaining == 80.0
     hist = o.budget.allocations(p.id)
     assert [(a["amount"], a["approved_by"]) for a in hist] == [(100.0, "Vidhya"), (150.0, "Alice Approver")]
-    assert o.audit.query(action_prefix="budget.approved")[0].details["previous"] == 100.0
+    assert o.audit.query(action_prefix="budget.revised")[0].details["previous"] == 100.0
 
 
 def test_currency_cannot_change_once_records_exist(fin):

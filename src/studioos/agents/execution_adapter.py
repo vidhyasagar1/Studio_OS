@@ -14,10 +14,11 @@ from typing import Callable, Optional
 
 from ..core.database import transaction, utcnow_iso
 from ..core.exceptions import (ApprovalRequired, ConfigurationError, NotFoundError, ProviderError,
-                               ValidationFailed, WorkflowError)
+                               ValidationFailed, WorkflowError, PermissionDenied)
 from ..core.identity import Actor, Permission, Principal, actor_name
-from ..core.models import ExecutionRecord, ExecutionStatus, TaskStatus
+from ..core.models import ExecutionRecord, ExecutionStatus, ProviderStatus, TaskStatus
 from .base_agent import BaseAgent
+from .validation import validate_output
 from ..providers import ProviderRegistry, ProviderRequest
 
 SCHEDULABLE = {TaskStatus.ASSIGNED, TaskStatus.IN_PROGRESS, TaskStatus.REVISION_REQUIRED}
@@ -25,7 +26,8 @@ SCHEDULABLE = {TaskStatus.ASSIGNED, TaskStatus.IN_PROGRESS, TaskStatus.REVISION_
 
 def _rec(r: sqlite3.Row) -> ExecutionRecord:
     d = dict(r)
-    d["usage"] = json.loads(d["usage"])
+    for k in ("usage", "context", "validation"):
+        d[k] = json.loads(d.get(k) or "{}")
     for k in ("ai_executed", "verified"):
         d[k] = bool(d[k])
     return ExecutionRecord(**d)
@@ -40,6 +42,7 @@ class ExecutionAdapter:
         self.conn, self.tasks, self.agents, self.providers = conn, tasks, agents, providers
         self.audit, self.default_timeout, self.default_model = audit, default_timeout, default_model
         self.mode_lookup = mode_lookup
+        self.policy = None            # injected by the orchestrator
 
     def _human(self, principal: object, permission: Permission) -> Principal:
         if self.identity is None:
@@ -61,7 +64,8 @@ class ExecutionAdapter:
             "SELECT * FROM executions WHERE task_id=? ORDER BY id", (task_id,))]
 
     # ------------------------------------------------------------------ steps
-    def schedule(self, task_id: int, provider: str, actor: Actor, model: Optional[str] = None) -> ExecutionRecord:
+    def schedule(self, task_id: int, provider: str, actor: Actor, model: Optional[str] = None,
+                 context: Optional[dict] = None, prompt_version: str = "") -> ExecutionRecord:
         task = self.tasks.get_task(task_id)
         self.providers.get(provider)                       # unknown provider -> ProviderError
         if not task.assignee_agent_id:
@@ -69,12 +73,13 @@ class ExecutionAdapter:
         if task.status not in SCHEDULABLE:
             raise ValidationFailed(f"task {task_id} is {task.status.value}; cannot schedule execution")
         agent = self.agents.get(task.assignee_agent_id)
-        prompt = BaseAgent(agent).build_prompt(task)
+        prompt = BaseAgent(agent).build_prompt(task, context)
         with transaction(self.conn):
             cur = self.conn.execute(
-                """INSERT INTO executions (task_id,agent_id,provider,model,prompt,scheduled_by,created_at)
-                   VALUES (?,?,?,?,?,?,?)""",
-                (task_id, agent.id, provider, model or self.default_model, prompt, actor_name(actor), utcnow_iso()))
+                """INSERT INTO executions (task_id,project_id,agent_id,provider,model,prompt,prompt_version,context,
+                   scheduled_by,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                (task_id, task.project_id, agent.id, provider, model or self.default_model, prompt, prompt_version,
+                 json.dumps(context or {}, default=str), actor_name(actor), utcnow_iso()))
             self._audit(actor, "execution.scheduled", cur.lastrowid, task_id=task_id, provider=provider)
         return self.get(cur.lastrowid)
 
@@ -90,18 +95,32 @@ class ExecutionAdapter:
                               timeout_seconds=self.default_timeout,
                               metadata={"acceptance_criteria": task.acceptance_criteria,
                                         "deliverables": task.deliverables})
+        provider = self.providers.get(rec.provider)
         try:
-            res = self.providers.get(rec.provider).execute(req)
+            pstatus = provider.status()
+            if self.policy is not None:                  # central decision (default deny, audited)
+                try:
+                    self.policy.enforce("provider", "use", principal=actor, project_id=task.project_id,
+                                        resource=rec.provider,
+                                        attrs={"status": pstatus, "external": bool(getattr(provider, "external", False))})
+                except (PermissionDenied, ApprovalRequired) as e:
+                    raise ProviderError(f"provider {rec.provider} refused by policy: {e} ({provider.status_reason()})") from None
+            elif pstatus != ProviderStatus.AVAILABLE:    # never call a provider that reports itself unavailable
+                raise ProviderError(f"provider {rec.provider} is {pstatus.value}: {provider.status_reason()}")
+            res = provider.execute(req)
             status, text, error, ai, usage, model = (res.status, res.text, res.error, res.ai_executed,
                                                       res.usage, res.model)
         except ProviderError as e:
             status, text, error, ai, usage, model = ExecutionStatus.FAILED, "", str(e), False, {}, rec.model
         finished = utcnow_iso() if status != ExecutionStatus.AWAITING_HUMAN else None
+        validation = validate_output(text) if status == ExecutionStatus.EXECUTED else {}
         with transaction(self.conn):
             self.conn.execute(
-                "UPDATE executions SET status=?, output=?, error=?, ai_executed=?, usage=?, model=?, finished_at=? "
-                "WHERE id=?", (status.value, text if status != ExecutionStatus.AWAITING_HUMAN else rec.output,
-                               error, int(ai), json.dumps(usage), model, finished, execution_id))
+                "UPDATE executions SET status=?, output=?, error=?, ai_executed=?, usage=?, model=?, finished_at=?, "
+                "validation=?, output_ref=? WHERE id=?",
+                (status.value, text if status != ExecutionStatus.AWAITING_HUMAN else rec.output,
+                 error, int(ai), json.dumps(usage), model, finished, json.dumps(validation),
+                 f"execution:{execution_id}" if status == ExecutionStatus.EXECUTED else "", execution_id))
             self._audit(actor, f"execution.{status.value}", execution_id, provider=rec.provider,
                         task_id=rec.task_id, ai_executed=ai)
         return self.get(execution_id)
@@ -129,9 +148,9 @@ class ExecutionAdapter:
         with transaction(self.conn):
             self.conn.execute(
                 "UPDATE executions SET status='executed', output=?, ai_executed=1, attested_by=?, usage=?, "
-                "finished_at=? WHERE id=?",
+                "finished_at=?, validation=?, output_ref=? WHERE id=?",
                 (output, attested_by.id, json.dumps(usage or {"source": "human-attested"}),
-                 utcnow_iso(), execution_id))
+                 utcnow_iso(), json.dumps(validate_output(output)), f"execution:{execution_id}", execution_id))
             self._audit(attested_by, "execution.ai_attested", execution_id, task_id=rec.task_id)
         return self.get(execution_id)
 
@@ -145,6 +164,21 @@ class ExecutionAdapter:
                 "UPDATE executions SET verified=1, verified_by=?, verification_note=?, verified_at=? WHERE id=?",
                 (verified_by.id, note, utcnow_iso(), execution_id))
             self._audit(verified_by, "execution.verified", execution_id, task_id=rec.task_id)
+        return self.get(execution_id)
+
+    def abandon(self, execution_id: int, principal: Principal, reason: str) -> ExecutionRecord:
+        """A verified human closes an execution that will never finish (e.g. it crashed after being scheduled), so the
+        task can be scheduled again. Recorded as FAILED with the reason; nothing is deleted."""
+        who = self._human(principal, Permission.OPERATE)
+        rec = self.get(execution_id)
+        if rec.status not in (ExecutionStatus.SCHEDULED, ExecutionStatus.AWAITING_HUMAN):
+            raise ValidationFailed(f"execution {execution_id} is {rec.status.value}; only unfinished executions can be abandoned")
+        if not reason or not reason.strip():
+            raise ValidationFailed("a reason is required to abandon an execution")
+        with transaction(self.conn):
+            self.conn.execute("UPDATE executions SET status='failed', error=?, finished_at=? WHERE id=?",
+                              (f"abandoned by {who.id}: {reason.strip()}"[:500], utcnow_iso(), execution_id))
+            self._audit(who, "execution.abandoned", execution_id, task_id=rec.task_id, reason=reason.strip())
         return self.get(execution_id)
 
     # ------------------------------------------------------------- lifecycle

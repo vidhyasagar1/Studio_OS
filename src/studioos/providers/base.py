@@ -12,7 +12,7 @@ from typing import Any, Optional
 from pydantic import BaseModel, Field
 
 from ..core.exceptions import ProviderError
-from ..core.models import ExecutionStatus
+from ..core.models import ExecutionStatus, ProviderStatus
 
 
 class ProviderRequest(BaseModel):
@@ -37,6 +37,7 @@ class ProviderResult(BaseModel):
 
 
 class AIProvider(ABC):
+    external = False        # True = sends data outside this machine; needs an approved activation
     name: str = "abstract"
     description: str = ""
     enabled: bool = True
@@ -45,8 +46,17 @@ class AIProvider(ABC):
     def execute(self, request: ProviderRequest) -> ProviderResult:
         """Run the request. Raise ProviderError subclasses for failures."""
 
+    def status(self) -> ProviderStatus:
+        """AVAILABLE / DISABLED / NOT_CONFIGURED / ERROR. Never claim AVAILABLE for something that cannot run."""
+        return ProviderStatus.AVAILABLE if self.enabled else ProviderStatus.DISABLED
+
+    def status_reason(self) -> str:
+        return ""
+
     def describe(self) -> dict[str, Any]:
-        return {"name": self.name, "enabled": self.enabled, "description": self.description}
+        st = self.status()
+        return {"name": self.name, "status": st.value, "enabled": st == ProviderStatus.AVAILABLE,
+                "reason": self.status_reason(), "description": self.description}
 
 
 class ProviderRegistry:

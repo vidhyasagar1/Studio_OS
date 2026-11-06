@@ -2,8 +2,11 @@
 
 A modular operating system for an AI-assisted indie game studio (Unity 2022.3 LTS, RPG/adventure, PC/Steam).
 
-**Phase 1.1** = management platform + governance hardening: agent definitions, tasks, workflows, governance
-(verified-human approvals, budget ledger, audit), memory, Unity/Git/Steam foundations, and a Streamlit dashboard.
+**Phases 1-8** add a ten-page dashboard, Unity integration (registry, inspection, a bounded build/test runner that is
+disabled by default), versioned deliverables, quality gates, release preparation and a 35-stage RPG pipeline.
+Core platform (Phases 1-5) = management platform + governance: an agent workforce (definitions, lifecycle, runtime, messaging), tasks and
+workflows with a safe scheduler and a rule-based Studio Director, governance (verified-human approvals, budget ledger,
+policy, audit), studio memory with verification and full-text retrieval, Unity/Git/Steam foundations, and a Streamlit dashboard.
 It does **not** run autonomous agents, call paid AI APIs, or contain a game. Claude Code (interactive, human-run) is the
 execution environment; every result records who really produced it.
 
@@ -26,6 +29,11 @@ A name typed into a form carries no authority. Configuration: copy `.env.example
 supported `STUDIOOS_*` variable. No API key is needed or used.
 
 ## Documentation
-`docs/USER_GUIDE.md` (operating it) · `docs/SECURITY.md` (identity model, controls, **limits**) · `docs/ARCHITECTURE.md` ·
-`docs/PROJECT_STATUS.md` (what is and is not done) · `docs/ROADMAP.md` · `docs/DECISIONS.md` · `docs/CHANGELOG.md` ·
-`docs/HANDOVER.md` · `CLAUDE.md`
+`docs/PHASE_STATUS.md` (**what is and is not done**) · `docs/OPERATIONS.md` · `docs/DASHBOARD.md` ·
+`docs/UNITY_INTEGRATION.md` · `docs/PRODUCTION_PIPELINE.md` · `docs/AUTONOMOUS_STUDIO.md` ·
+`docs/QUALITY_MANAGEMENT.md` · `docs/RELEASE_MANAGEMENT.md` · `docs/FINAL_SYSTEM_ARCHITECTURE.md` ·
+`docs/IMPLEMENTATION_REPORT_PROMPT_2.md` · `docs/USER_GUIDE.md` · `docs/ARCHITECTURE.md` · `docs/SECURITY.md` and
+`docs/SECURITY_REVIEW.md` · `docs/AGENT_WORKFORCE.md` · `docs/TASK_MANAGEMENT.md` · `docs/WORKFLOW_ENGINE.md` ·
+`docs/GOVERNANCE.md` · `docs/BUDGET_MANAGEMENT.md` · `docs/STUDIO_MEMORY.md` · `docs/DATABASE.md` · `docs/TESTING.md` ·
+`docs/NEXT_SESSION_HANDOVER.md` · `docs/IMPLEMENTATION_REPORT_PROMPT_1.md` · `docs/ROADMAP.md` · `docs/DECISIONS.md` ·
+`docs/CHANGELOG.md` · `CLAUDE.md`

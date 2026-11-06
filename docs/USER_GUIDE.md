@@ -9,26 +9,28 @@
 3. `scripts\run_dashboard.bat`, then sign in from the sidebar. Without signing in the dashboard is **read-only**; a
    `viewer` is read-only too. The name you type anywhere else carries no authority.
 
-## Pages
-- **Studio Overview** - real counts, tasks by status, execution lifecycle, next actions, recent activity.
-- **Agent Workforce** - the 14 role definitions (mission, permissions, instructions); activate/deactivate.
-  A registered agent is a definition, not a running AI, and can never hold approval/purchase/publish authority.
-- **Projects** - create/archive projects, workflow progress, read-only Unity folder validation (folder must be inside
-  the configured Unity roots), build records.
-- **Task Management** - filter/search, create (acceptance criteria required before submission), assign, transition,
-  dependencies, history, execution flow (schedule -> run -> attest -> verify). **Owners** can change a task's approval
-  requirement (audited, only before work starts).
-- **Workflow Management** - initialize `RPG_GAME_PRODUCTION` (planning-only by default), start/pause/resume/cancel,
-  begin stages (enter an approval id for gated stages), retry/recover failed stages, execution history.
-- **Approval Center** - pending queue; approve/reject/**revoke** (needs `approve_requests`); request approvals. Spend
-  approvals name a project, a maximum amount and a currency.
-- **Budget Management** - approved budget (needs `approve_budget`), planned spend, **actual expenditure** (see below),
-  ledger, allocation history, rejected attempts, non-financial usage records.
-- **Studio Memory** - studio/project/agent notes, versions, provenance, conflicts. Trust comes from who wrote it: agent
-  text is `ai_unverified` until an authorized human verifies it.
-- **Quality Reports** - completion evidence, unverified work, ingested Unity test results (file must be in the allowed
-  evidence/Unity folders); save reports as Markdown.
-- **Settings** - non-secret config, health checks, providers, backup, log level, demo data.
+## Pages (eleven, in this order; details in `docs/DASHBOARD.md`)
+- **Studio Overview** - studio name, active projects, project health with reasons, task totals, pending approvals, budget
+  utilization (n/a until a budget is approved), recent decisions and audit events, production warnings.
+- **Projects** - create (members-only, you become the owner), edit, milestones, team, **members and roles** (owner, admin, operator,
+  reviewer, viewer), execution mode (owner for supervised/bounded_local). Members-only projects are invisible to non-members;
+  older projects are 'open' until a project owner or the studio owner switches them.
+- **AI Workforce** - the 14 role definitions with state, current task, last execution, history, provider status; activate,
+  deactivate, pause, resume. A registered agent is a definition, not a running AI, and never holds approval/purchase/publish authority.
+- **Task Management** - list and board, filters, create (acceptance criteria required), assign, transition, dependencies,
+  blockers, approval state. **Owners** can change a task's approval requirement.
+- **Workflow Management** - templates (incl. the 35-stage `RPG_STUDIO_PIPELINE`), runs, stage dependencies, recovery state.
+- **Scheduler and Studio Director** - plan preview (rule-based, creates nothing), create a workflow from a plan, run controls, scheduler
+  preview (eligible/blocked with reasons), run ONE task, execution history, assignments, failed tasks (inspect, retry/resume, cancel),
+  partial work and checkpoints.
+- **Governance and Approvals** - pending queue and history with risk and evidence; approve/reject/**revoke** (verified human).
+- **Budget and Finance** - approved, allocated, planned (proposed), committed (reserved), actual, remaining; ledger, rejections.
+- **Studio Memory** - full-text search, verification status and history, provenance, versions, conflicts (resolve/dismiss), supersede;
+  only a verified human with the right permission verifies or resolves.
+- **Production and Unity** - register/inspect a Unity project, assets, builds and tests, deliverables and their review, quality
+  gates, release plans (nothing is ever published).
+- **Reports and Settings** - progress, agent execution, QA, budget and release-readiness reports, provider status, health,
+  configuration, backup, log level, demo data.
 
 ## Typical flow (Claude Code as the executor)
 1. Create a project; Workflow page -> initialize `RPG_GAME_PRODUCTION`; start it.
@@ -46,6 +48,15 @@
 3. An authorized human (`record_expenditure`) records the expenditure: amount, currency, category, **reference**
    (invoice/receipt id), approval id. Overspend, duplicates, wrong project/currency/amount, revoked or reused approvals are
    rejected, and the rejection is recorded. Time/quota tracking belongs in *usage records*, not the ledger.
+
+## Features that are partly Python-API only
+Agent runtime and messaging, the scheduler, the rule-based Studio Director, task comments/deliverables/archive, budget
+reservations and category limits, memory supersede/conflict handling and full-text retrieval are available through the
+services in `studio/orchestrator.py` (examples in `docs/NEXT_SESSION_HANDOVER.md`). Every governed action still needs a verified
+human principal. The Director plans from keywords and cannot approve or execute anything; the scheduler runs one eligible task at
+a time, never bypasses an approval gate, and sends output to review. No real AI provider is connected.
+Large spend or budget-change approvals (above `STUDIOOS_SPEND_OWNER_THRESHOLD`, default 1000) need an **owner** to decide.
+Memory entries now carry a verification status (unverified, agent_generated, human_reviewed, human_verified, superseded).
 
 ## Allowed folders
 Unity validation, XML ingestion, Markdown import and build evidence only accept absolute paths inside the folders in

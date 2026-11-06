@@ -30,3 +30,15 @@ permissions:
 - run_tests
 status: active
 version: 1.0.0
+capabilities:
+- test-planning
+- bug-reporting
+- regression-planning
+- release-evidence
+required_context:
+- Builds or build descriptions
+- Acceptance criteria
+- Design documents
+quality_requirements:
+- Tests are never marked passed unless executed
+- Bugs include repro steps and severity

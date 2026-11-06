@@ -29,3 +29,26 @@
 | 25 | Process-isolated deterministic handlers for enforceable timeouts; thread handlers report `may_still_be_running` | Python threads cannot be killed; never claim a task stopped when it may not have |
 | 26 | `dashboard/pages` renamed `dashboard/views` | Streamlit legacy page discovery crashes the app after any widget interaction |
 | 27 | Coverage not measured: `pytest-cov` is not a dependency and installs are not permitted | Report only what is measured |
+| 28 | Agent lifecycle: restricting moves open to anyone, restoring moves need a verified human, runtime moves need a system principal | Fail-safe direction is always allowed; capability can only be granted by authority |
+| 29 | Task states unchanged (11); WAITING_APPROVAL derived, ARCHIVED a soft flag | Do not add conflicting states; keep history intact |
+| 30 | Conditional workflow stages are evaluated at initialization (`run_if`), not as runtime outcome branching | Deterministic, auditable plans; runtime branching deferred |
+| 31 | Scheduler and director stay sequential/rule-based | Predictability and honesty: no AI claims, no uncontrolled concurrency |
+| 32 | Approvals immutable and decisions final (triggers); budget revisions need an approved `budget_change`; owner threshold for large spend | Prevents silent rewriting of consent and unreviewed large commitments |
+| 33 | Reservations model approved commitments separately from proposals and actuals | Distinguish proposed cost / approved commitment / reserved / actual |
+| 34 | Policy engine is default-deny; some rules evaluate-only for now | Centralize incrementally without destabilizing working service checks (gap recorded) |
+| 35 | Memory statuses replace the 3-value trust as the authority model; `trust` stays as a derived legacy field | Spec needs five levels; avoids breaking existing readers |
+| 36 | FTS5 for keyword retrieval, quoted-token queries only; embeddings are an interface | No vector DB; no query-language injection |
+| 37 | FK-off migration mode with a `foreign_key_check` gate | Needed to rebuild tables SQLite cannot ALTER, without risking silent corruption |
+| 38 | Execution mode is per project; default `supervised` (Phase 1-5 behaviour); widening needs an owner; no unrestricted mode | Keeps existing behaviour while making autonomy explicit and bounded |
+| 39 | Unity runs use `-buildWindows64Player` / `-runTests`, not `-executeMethod` | No script has to be written into the Unity project; the project is never modified |
+| 40 | A Unity run succeeds only with exit code AND log AND output/results AND no compiler errors | Exit code alone is not evidence |
+| 41 | Deliverable versions immutable; approved content frozen at service and trigger level; reviews human-only | Task completion is not acceptance; no silent replacement |
+| 42 | `ReleaseService.publish` always denied; `approved_for_publish` only records a human approval | StudioOS never publishes or touches accounts |
+| 43 | Quality gates are computed from stored evidence by humans/system, never agents | Gates must be measurable and not self-attested |
+| 44 | C# inspection stays regex-based and labelled `basic_regex_not_semantic` | No compiler/Roslyn dependency; no claim of semantic analysis |
+| 45 | Dashboard pages call services; aggregation lives in `studio/insights.py` | No business rules in Streamlit pages |
+| 46 | Per-project membership with `open` legacy mode; new projects are `members` | Denied-by-default for new work without breaking existing data/tests; open projects are visible and warned |
+| 47 | Studio owner administers membership but has no implicit project rights | Studio administration must stay separate from project access |
+| 48 | One door for user-supplied paths (`PolicyManager.resolve_path`), guarded by an inventory test | A policy decision must precede every path resolution |
+| 49 | Provider activation gate that always refuses while no client exists | Approvals alone must never enable an unimplemented external feature |
+| 50 | Real-browser tests are opt-in and skipped by default | They need an installed browser and ~90s; reports must say when they did not run |

@@ -29,3 +29,15 @@ permissions:
 - write_docs
 status: active
 version: 1.0.0
+capabilities:
+- story-structure
+- quest-design
+- dialogue-writing
+- character-arcs
+required_context:
+- World bible and canon
+- Vision pillars
+- Quest needs from game design
+quality_requirements:
+- No contradiction with world canon
+- Quests have clear objectives and outcomes

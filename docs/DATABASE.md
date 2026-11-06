@@ -1,0 +1,58 @@
+# Database
+
+SQLite, one file (`data/studioos.db`, git-ignored, unencrypted). Connections run in autocommit mode with
+`foreign_keys=ON`, `busy_timeout=5000` and WAL (file databases); every write goes through `transaction()` (BEGIN IMMEDIATE,
+nested SAVEPOINTs, a per-connection lock). Timestamps are UTC ISO-8601 text. `uid` columns hold random unique ids.
+
+## Migrations (`database/migrations/NNN_name.sql`, applied in order, each all-or-nothing)
+| # | File | Adds |
+|---|---|---|
+| 001 | core | agents, projects, tasks, task_dependencies, task_history, audit_log (append-only) |
+| 002 | governance | approvals, budget_entries |
+| 003 | workflow_execution | workflow_runs, workflow_run_stages, workflow_events, executions |
+| 004 | memory | memory_entries, memory_versions |
+| 005 | unity | unity_builds, unity_test_runs |
+| 006 | hardening | operators, protected approval gates, approval decider guard, allocations/rejections/usage, append-only ledger |
+| 007 | workforce | agent lifecycle (`lifecycle_state`, `health`, `last_error`), agent_lifecycle_events, agent_versions, agent_messages, execution contract columns |
+| 008 | orchestration | task archive columns, task_comments, task_deliverables, workflow `parameters`/`workflow_version`, workflow_definitions, scheduler_decisions |
+| 009 | governance_ii | **rebuilds** `approvals` and `budget_entries` (category CHECK removed; risk/evidence/required_permission; reservation link), immutable approval triggers, budget_reservations, budget_category_limits, audit `project_id`/`result` |
+| 010 | memory_ii | verification statuses, supersession, expiry/review, related work, memory_verification_events, memory_conflicts, FTS5 index + sync triggers |
+
+`PRAGMA user_version` equals the latest applied number (10) and `schema_migrations` lists each applied file. Never edit an
+applied migration; add a new numbered file. `migrate()` applies pending files on every start (`init_db`).
+
+**Foreign-key-off migrations.** SQLite cannot alter some constraints, so a file whose first line is
+`-- migration: foreign_keys=off` is run with foreign keys disabled (outside the transaction), and is **committed only if
+`PRAGMA foreign_key_check` finds no violations**; otherwise it is rolled back and foreign keys are switched back on. Migration
+009 uses this to rebuild two tables; tests prove a populated v6 database upgrades with data, links and triggers intact, and
+that a broken rebuild rolls back completely (`tests/unit/test_migrations_upgrade.py`).
+
+## Tables (47, including the FTS5 virtual table)
+* **Core:** `agents`, `projects`, `tasks`, `task_dependencies`, `task_history`, `task_comments`, `task_deliverables`,
+  `schema_migrations`.
+* **Workforce:** `agent_lifecycle_events`, `agent_versions`, `agent_messages`, `executions`.
+* **Workflows:** `workflow_definitions`, `workflow_runs`, `workflow_run_stages`, `workflow_events`, `scheduler_decisions`.
+* **Governance:** `approvals`, `audit_log`, `operators`, `governance_unlock`.
+* **Finance:** `budget_allocations`, `budget_category_limits`, `budget_entries`, `budget_reservations`,
+  `budget_rejections`, `usage_records`.
+* **Memory:** `memory_entries`, `memory_versions`, `memory_verification_events`, `memory_conflicts`, `memory_fts`
+  (+ FTS5's internal `memory_fts_*` shadow tables).
+* **Unity:** `unity_builds`, `unity_test_runs`, `unity_projects` (registry), `project_assets` (manifest), `unity_runs`.
+* **Access (012):** `project_members`, `project_member_events` (append-only); `projects.access_mode` ('open' legacy / 'members').
+* **Production (011):** `project_milestones`, `deliverables`, `deliverable_versions`, `deliverable_reviews`, `quality_gates`,
+  `release_plans`, `task_failures`, `checkpoints`. Projects gained genre, platform, engine, production_stage, execution_mode.
+
+## Integrity enforced in the database (55 triggers)
+Append-only: audit log, ledger, allocations, rejections, category limits, memory versions, verification events, agent
+lifecycle/versions/messages, task comments, workflow definitions, scheduler decisions. Approvals: immutable request, final
+decision, decider guard, no deletes. Tasks: protected `approval_category`, valid `gate_approval_id`, gated tasks cannot start
+without an approval. Budget: `approved_budget` only via an allocation; actual rows need an approval and reference;
+reservations immutable. Production (011): deliverable versions immutable, review history append-only,
+approved deliverables cannot be replaced or un-approved, failure records and checkpoints append-only; finished Unity runs are immutable and undeletable; membership history
+is append-only. Memory: verified and superseded content cannot be rewritten. These are defence in depth for the service
+checks; anyone with file access can drop triggers (see `SECURITY.md`).
+
+## Operations
+Backup: `backup_database` (online SQLite backup API, verified, last 10 kept) via Settings or `... main backup`. Health:
+integrity, foreign keys, schema current, FK consistency (`health_check.bat`). A new database is created and migrated by the first
+start. No migration deletes user data; 009 copies rows into rebuilt tables inside the transaction.

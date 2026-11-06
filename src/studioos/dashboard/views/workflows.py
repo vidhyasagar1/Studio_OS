@@ -19,6 +19,8 @@ def render(o) -> None:
         if st.button("Initialize run", key="wf_init") and actor and wf:
             if run_action(lambda: o.workflows.initialize(wf.id, project.id, actor, mode), "Run initialized"):
                 st.rerun()
+    st.subheader("Workflow templates")
+    table([{"id": d.id, "version": d.version, "stages": len(d.stages), "name": d.name} for d in o.workflow_registry.list()])
     runs = o.workflows.list_runs(project.id)
     if not runs:
         st.info("No workflow runs for this project.")
@@ -28,7 +30,15 @@ def render(o) -> None:
     badge(prog["status"])
     st.caption(f"Mode: {prog['mode']}")
     st.progress(prog["percent"] / 100, text=f"{prog['completed']}/{prog['total']} stages completed")
+    wf_def = o.workflow_registry.get(run.workflow_id)
+    failed = [s["stage"] for s in prog["stages"] if s["status"] == "failed"]
+    current = [s["stage"] for s in prog["stages"] if s["status"] in ("in_progress", "review", "assigned", "ready")]
+    st.write("**Current stage(s):** " + (", ".join(current) or "none") + " · **Failed:** " + (", ".join(failed) or "none"))
+    deps = {s.id: ", ".join(s.depends_on) for s in wf_def.stages}
     table([{"stage": s["stage"], "task": s["task_id"], "status": s["status"], "agent": s["agent"],
+            "depends on": deps.get(s["stage"], ""),
+            "recovery": ("retry available" if s["status"] == "failed" and s["attempts"] < s["max_retries"]
+                         else "retries exhausted" if s["status"] == "failed" else ""),
             "attempts": f"{s['attempts']}/{s['max_retries']}"} for s in prog["stages"]])
     actor = need_actor(o)
     if actor:

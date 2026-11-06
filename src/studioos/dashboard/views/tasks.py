@@ -1,8 +1,8 @@
 import streamlit as st
 
 from ...core.models import ActionCategory, TaskPriority, TaskStatus
-from ..components.ui import (badge, demo_notice, lines, md_escape, need_actor, plain, project_picker,
-                             run_action, table)
+from ..components.ui import (badge, current_principal, demo_notice, lines, md_escape, need_actor, plain, project_picker,
+                             run_action, table, visible_projects)
 
 
 def render(o) -> None:
@@ -22,13 +22,31 @@ def render(o) -> None:
         project_id=project.id if project else None,
         status=None if status == "any" else TaskStatus(status),
         priority=None if prio == "any" else TaskPriority(prio),
-        assignee=None if who == "any" else who, text=text or None)
+        assignee=None if who == "any" else who, text=text or None, principal=current_principal(o))
+    shown = {p.id for p in visible_projects(o)}                  # signed-out visitors have no principal to enforce
+    tasks = [t for t in tasks if t.project_id in shown]
     demo_ids = {p.id for p in o.tasks.list_projects() if p.is_demo}
-    table([{"id": t.id, "project": t.project_id, "demo": t.project_id in demo_ids, "title": t.title, "status": t.status.value,
-            "priority": t.priority.value, "agent": t.assignee_agent_id, "due": t.due_date,
-            "deps": len(o.tasks.deps.direct(t.id)),
-            "gate": t.approval_category.value if t.approval_category else ""} for t in tasks],
-          "No tasks match.")
+    waiting = {w["task_id"] for w in o.tasks.waiting_approval(project.id if project else None, principal=current_principal(o))}
+    rows = []
+    for t in tasks:
+        why = o.tasks.readiness(t.id, current_principal(o))["reasons"]
+        rows.append({"id": t.id, "project": t.project_id, "demo": t.project_id in demo_ids, "title": t.title,
+                     "status": t.status.value, "priority": t.priority.value, "agent": t.assignee_agent_id,
+                     "due": t.due_date, "deps": len(o.tasks.deps.direct(t.id)),
+                     "blockers": "; ".join(why) if t.status.value not in ("completed", "cancelled") else "",
+                     "approval": ("waiting for " + t.approval_category.value) if t.id in waiting else
+                                 (t.approval_category.value + " (granted)" if t.approval_category and t.gate_approval_id
+                                  else (t.approval_category.value if t.approval_category else ""))})
+    view = st.radio("View", ["List", "Board"], horizontal=True, key="tk_view")
+    if view == "List":
+        table(rows, "No tasks match.")
+    else:
+        board = o.insights.task_board(project.id if project else None)
+        cols = st.columns(len(board))
+        for col, (status_name, items) in zip(cols, board.items()):
+            col.markdown(f"**{status_name.replace('_', ' ')}** ({len(items)})")
+            for item in items[:30]:
+                col.markdown(f"- #{item.id} {md_escape(item.title, 60)}")
 
     actor = None
     with st.expander("Create task"):
@@ -57,7 +75,7 @@ def render(o) -> None:
 
     st.subheader("Task detail")
     t = st.selectbox("Task", tasks, key="tk_sel", format_func=lambda x: f"#{x.id} {x.title}")
-    t = o.tasks.get_task(t.id)
+    t = o.tasks.get_task(t.id, current_principal(o))
     st.markdown(f"**{md_escape(t.title)}** priority `{t.priority.value}`")
     badge(t.status.value)
     plain(t.description, "(no description)")
@@ -69,7 +87,7 @@ def render(o) -> None:
     life = o.executions.lifecycle(t.id)
     st.markdown("**Lifecycle:** " + "  ->  ".join(f"{'✅' if v else '⬜'} {k.replace('_', ' ')}" for k, v in life.items()))
     with st.expander("History"):
-        table([h.model_dump() for h in o.tasks.history(t.id)])
+        table([h.model_dump() for h in o.tasks.history(t.id, current_principal(o))])
     execs = o.executions.list_for_task(t.id)
     with st.expander(f"Executions ({len(execs)})"):
         table([{"id": e.id, "provider": e.provider, "status": e.status.value, "ai_executed": e.ai_executed,
@@ -98,7 +116,7 @@ def render(o) -> None:
                           "Status updated"):
                 st.rerun()
     with a3:
-        others = [x for x in o.tasks.list_tasks(project_id=t.project_id) if x.id != t.id]
+        others = [x for x in o.tasks.list_tasks(project_id=t.project_id, principal=current_principal(o)) if x.id != t.id]
         if others:
             dep = st.selectbox("Add dependency on", others, key="tk_dep", format_func=lambda x: f"#{x.id} {x.title}")
             if st.button("Add dependency", key="tk_dep_btn"):

@@ -8,7 +8,9 @@ from pathlib import Path
 from typing import Optional
 
 from ..agents.execution_adapter import ExecutionAdapter
+from ..agents.messaging import AgentMessaging
 from ..agents.registry import AgentRegistry
+from ..agents.runtime import AgentRuntime
 from ..core.config import Settings, load_settings
 from ..core.database import init_db
 from ..core.fs_policy import FileAccessPolicy
@@ -18,15 +20,26 @@ from ..core.exceptions import ValidationFailed
 from ..governance.approval_manager import ApprovalManager
 from ..governance.audit_manager import AuditManager
 from ..governance.budget_manager import BudgetManager
+from ..governance.project_access import ProjectAccess
 from ..governance.policy_manager import PolicyManager
 from ..integrations.unity.records import UnityRecords
+from ..integrations.unity.registry import UnityRegistry
+from ..integrations.unity.runner import UnityRunner
+from ..production.deliverables import DeliverableService
+from ..providers.activation import ProviderActivation
+from ..production.quality import QualityService
+from ..production.recovery import RecoveryService
+from ..production.release import ReleaseService
 from ..memory.memory_manager import MemoryManager
 from ..providers import (ClaudeAssistedProvider, DeterministicProvider, ExternalApiProvider,
-                         ProviderRegistry)
+                         LocalModelProvider, ProviderRegistry)
 from ..tasks.task_manager import TaskManager
 from ..workflows.workflow_engine import WorkflowEngine
 from ..workflows.workflow_registry import WorkflowRegistry
+from .director import StudioDirectorService
 from .event_manager import EventManager
+from .insights import StudioInsights
+from .projects import ProjectService
 from .report_manager import ReportManager
 from .scheduler import Scheduler
 
@@ -43,15 +56,22 @@ class StudioOrchestrator:
         self.audit = AuditManager(conn, identity=self.identity)
         self.identity.audit = self.audit
         self.fs = FileAccessPolicy.from_settings(self.settings)
-        self.agents = AgentRegistry(conn, self.settings.agents_dir, audit=self.audit)
-        self.approvals = ApprovalManager(conn, audit=self.audit, identity=self.identity)
-        self.policy = PolicyManager(self.approvals)
+        self.agents = AgentRegistry(conn, self.settings.agents_dir, audit=self.audit, identity=self.identity)
+        self.approvals = ApprovalManager(conn, audit=self.audit, identity=self.identity,
+                                         owner_spend_threshold=self.settings.spend_owner_threshold)
+        self.policy = PolicyManager(self.approvals, audit=self.audit, identity=self.identity, agents=self.agents,
+                                    settings=self.settings, fs=self.fs)
         self.tasks = TaskManager(conn, self.agents, audit=self.audit, approvals=self.approvals,
                                  events=self.events, identity=self.identity)
+        self.policy.tasks = self.tasks
+        self.access = ProjectAccess(conn, self.identity, audit=self.audit)
+        self.policy.access = self.access
+        self.tasks.access = self.access
+        self.tasks.policy = self.policy
         self.budget = BudgetManager(conn, self.tasks, self.approvals, audit=self.audit, identity=self.identity,
-                                    default_currency=self.settings.default_currency)
+                                    default_currency=self.settings.default_currency, policy=self.policy)
         self.memory = MemoryManager(conn, audit=self.audit, agents=self.agents, identity=self.identity,
-                                    fs=self.fs)
+                                    fs=self.fs, tasks=self.tasks)
         self.workflow_registry = WorkflowRegistry()
         self.workflows = WorkflowEngine(conn, self.tasks, self.workflow_registry,
                                         audit=self.audit, events=self.events)
@@ -62,13 +82,46 @@ class StudioOrchestrator:
         self.providers.register(ExternalApiProvider(
             enabled_by_config=self.settings.external_api_enabled,
             has_credentials=self.settings.anthropic_api_key is not None))
+        self.providers.register(LocalModelProvider(self.settings.local_model_endpoint))
         self.executions = ExecutionAdapter(
             conn, self.tasks, self.agents, self.providers, audit=self.audit,
             default_timeout=self.settings.execution_timeout_seconds,
             default_model=self.settings.default_model, mode_lookup=self.workflows.mode_for_task,
             identity=self.identity, approvals=self.approvals)
-        self.scheduler = Scheduler(self.tasks)
-        self.unity = UnityRecords(conn, self.tasks, audit=self.audit, identity=self.identity, fs=self.fs)
+        self.runtime = AgentRuntime(conn, self.tasks, self.agents, self.executions, self.identity,
+                                    audit=self.audit, policy=self.policy, memory=self.memory)
+        self.messaging = AgentMessaging(conn, self.agents, self.tasks, self.identity, audit=self.audit)
+        self.scheduler = Scheduler(self.tasks, conn=conn, agents=self.agents, approvals=self.approvals,
+                                   policy=self.policy, runtime=self.runtime, identity=self.identity,
+                                   audit=self.audit, workflows=self.workflows)
+        self.director = StudioDirectorService(conn, self.tasks, self.workflows, self.workflow_registry, self.agents,
+                                              self.approvals, self.identity, budget=self.budget,
+                                              scheduler=self.scheduler, audit=self.audit)
+        self.unity = UnityRecords(conn, self.tasks, audit=self.audit, identity=self.identity, fs=self.fs,
+                                  policy=self.policy)
+        self.projects = ProjectService(conn, self.tasks, self.identity, audit=self.audit)
+        self.unity_registry = UnityRegistry(conn, self.tasks, self.identity, self.fs, audit=self.audit,
+                                          policy=self.policy)
+        self.unity_runner = UnityRunner(conn, self.unity_registry, self.identity, self.fs, self.settings,
+                                        audit=self.audit, policy=self.policy, tasks=self.tasks)
+        self.deliverables = DeliverableService(conn, self.tasks, self.identity, audit=self.audit, agents=self.agents)
+        self.quality = QualityService(conn, self.identity, audit=self.audit)
+        self.releases = ReleaseService(conn, self.tasks, self.identity, self.approvals, self.quality,
+                                       policy=self.policy, audit=self.audit)
+        self.recovery = RecoveryService(conn, self.tasks, self.identity, audit=self.audit)
+        self.scheduler.recovery = self.recovery
+        self.executions.policy = self.policy
+        self.memory.policy = self.policy
+        for _svc in (self.deliverables, self.quality, self.recovery, self.projects, self.releases):
+            _svc.policy = self.policy
+        self.projects.access = self.access
+        self.provider_activation = ProviderActivation(self.providers, self.settings, self.approvals, self.budget,
+                                                      self.identity, policy=self.policy, audit=self.audit)
+        self.recovery.executions, self.recovery.unity_runner = self.executions, self.unity_runner
+        self.director.policy = self.policy
+        self.insights = StudioInsights(self)
+        for _name in ("memory", "deliverables", "quality", "releases", "recovery"):
+            setattr(self.director, _name, getattr(self, _name))
         self.reports = ReportManager(conn, self.tasks, self.budget, self.approvals, self.agents,
                                      self.audit, self.workflows, self.executions, self.scheduler, self.memory)
 
@@ -78,6 +131,7 @@ class StudioOrchestrator:
         s = settings or load_settings()
         o = cls(init_db(s.db_path), s)
         o.bootstrap()
+        o.recover_after_restart()
         return o
 
     def bootstrap(self) -> None:
@@ -86,6 +140,15 @@ class StudioOrchestrator:
             self.agents.load_directory(self.settings.agents_dir)
         self.workflow_registry.agent_registry = self.agents
         self.workflow_registry.load_directory()
+        self.workflows.register_definitions()
+
+    def recover_after_restart(self) -> dict:
+        """Idempotent start-up recovery: free agents stuck BUSY, re-sync persisted workflow runs, and report what a
+        human must look at. Nothing is re-executed automatically."""
+        report = {"runtime": self.runtime.recover_after_restart(), "workflows": self.workflows.recover_after_restart(),
+                  "unity_runs": self.unity_runner.recover_interrupted()}
+        log.info("recovery completed", extra={"fields": {k: len(v) for k, v in report["runtime"].items()}})
+        return report
 
     # ------------------------------------------------------------- operations
     def set_log_level(self, level: str, actor) -> str:
@@ -107,14 +170,14 @@ class StudioOrchestrator:
             raise ValidationFailed(f"agent '{agent_id}' is not active")
         return self.identity.issue_agent(agent_id)
 
-    def unity_validate(self, raw_path: str):
-        """Validate a Unity project folder; the path must be inside the allowed Unity roots."""
+    def unity_validate(self, raw_path: str, principal):
+        """Validate a Unity project folder; the path must be inside the allowed Unity roots (policy-checked)."""
         from ..integrations.unity import validate_project
-        return validate_project(self.fs.resolve("unity", raw_path, must_be="dir"))
+        return validate_project(self.policy.resolve_path(principal, "unity", raw_path, must_be="dir"))
 
-    def unity_inspect(self, raw_path: str) -> dict:
+    def unity_inspect(self, raw_path: str, principal) -> dict:
         from ..integrations.unity import inspect_source_structure
-        return inspect_source_structure(self.fs.resolve("unity", raw_path, must_be="dir"))
+        return inspect_source_structure(self.policy.resolve_path(principal, "unity", raw_path, must_be="dir"))
 
     def seed_demo(self, actor: Principal) -> Project:
         """Create a clearly-labelled demo project with a planning-only workflow. Idempotent.

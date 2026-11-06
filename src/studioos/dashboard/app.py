@@ -18,7 +18,8 @@ from studioos.core.exceptions import AuthenticationError  # noqa: E402
 from studioos.core.logging_config import setup_logging  # noqa: E402
 from studioos.dashboard.components.ui import current_principal, inject_css, md_escape  # noqa: E402
 from studioos.dashboard.views import (agents, approvals, budget, memory, overview,  # noqa: E402
-                                      projects, quality, settings, tasks, workflows)
+                                      production, projects, reports_settings, studio_control,
+                                      tasks, workflows)
 from studioos.studio.orchestrator import StudioOrchestrator  # noqa: E402
 
 st.set_page_config(page_title="StudioOS", page_icon="🎮", layout="wide")
@@ -66,18 +67,19 @@ inject_css()
 orchestrator = get_orchestrator()
 st.sidebar.title("🎮 StudioOS")
 sidebar_auth(orchestrator)
-st.sidebar.caption("Phase 1.1: records and coordinates work. Registered agents are definitions, not running AIs. "
+st.sidebar.caption("Records and coordinates work. Registered agents are definitions, not running AIs. "
                    "Signed-in identity is verified; names typed anywhere else carry no authority.")
 nav = st.navigation([
     _page(overview, "Studio Overview", "overview", default=True),
-    _page(agents, "Agent Workforce", "agents"),
     _page(projects, "Projects", "projects"),
+    _page(agents, "AI Workforce", "agents"),
     _page(tasks, "Task Management", "tasks"),
     _page(workflows, "Workflow Management", "workflows"),
-    _page(approvals, "Approval Center", "approvals"),
-    _page(budget, "Budget Management", "budget"),
+    _page(studio_control, "Scheduler and Studio Director", "studio_control"),
+    _page(approvals, "Governance and Approvals", "approvals"),
+    _page(budget, "Budget and Finance", "budget"),
     _page(memory, "Studio Memory", "memory"),
-    _page(quality, "Quality Reports", "quality"),
-    _page(settings, "Settings", "settings"),
+    _page(production, "Production and Unity", "production"),
+    _page(reports_settings, "Reports and Settings", "reports_settings"),
 ])
 nav.run()

@@ -29,7 +29,9 @@ BADGE_COLORS = {"completed": "green", "failed": "red", "cancelled": "gray", "blo
                 "in_progress": "blue", "review": "violet", "active": "green", "inactive": "gray",
                 "running": "blue", "paused": "orange", "pending": "yellow", "approved": "green",
                 "rejected": "red", "expired": "gray", "human": "green", "ai_unverified": "orange",
-                "system": "blue"}
+                "system": "blue", "ready": "green", "busy": "blue", "disabled": "gray", "error": "red",
+                "registered": "gray", "agent_generated": "orange", "human_reviewed": "blue",
+                "human_verified": "green", "superseded": "gray", "unverified": "gray"}
 _MD_SPECIAL = re.compile(r"([\\`*_{}\[\]()#+\-.!|>~<&$:])")
 MAX_INLINE = 300
 
@@ -122,10 +124,18 @@ def demo_notice(o) -> bool:
     return bool(demos)
 
 
-def project_picker(o, key: str, allow_all: bool = False) -> Optional[Project]:
+def visible_projects(o) -> list[Project]:
+    """Projects the signed-in operator may at least view (members-only projects are hidden from non-members;
+    signed-out visitors see only open projects)."""
     projects = o.tasks.list_projects()
+    ids = set(o.access.visible_project_ids(current_principal(o), [p.id for p in projects]))
+    return [p for p in projects if p.id in ids]
+
+
+def project_picker(o, key: str, allow_all: bool = False) -> Optional[Project]:
+    projects = visible_projects(o)
     if not projects:
-        st.info("No projects yet. Create one on the Projects page.")
+        st.info("No projects are visible to you. Create one on the Projects page, or ask a project owner for access.")
         return None
     options: list = ([None] if allow_all else []) + projects
     chosen = st.selectbox(

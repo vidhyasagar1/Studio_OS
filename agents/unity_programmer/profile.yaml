@@ -32,3 +32,15 @@ permissions:
 - read_repo
 status: active
 version: 1.0.0
+capabilities:
+- csharp-implementation
+- unity-editor-tooling
+- test-writing
+- code-review-response
+required_context:
+- Design document and technical standards
+- Assigned task with acceptance criteria
+- Unity 2022.3 LTS project state
+quality_requirements:
+- Tests are actually executed and results reported
+- Changes stay on non-protected branches

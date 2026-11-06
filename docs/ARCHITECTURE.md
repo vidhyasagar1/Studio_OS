@@ -6,67 +6,67 @@ Modular monolith. One SQLite database, one process, composition root = `StudioOr
 Dashboard (Streamlit, sign-in)  /  CLI (studio/main.py, operator auth)
                     |
             StudioOrchestrator ──── EventManager (in-process pub/sub)
+                    |            start-up: bootstrap() + recover_after_restart()
+   IdentityService (operators, signed Principals)   FileAccessPolicy (path allowlists)   PolicyManager (default deny)
                     |
-   IdentityService (operators, signed Principals)   FileAccessPolicy (path allowlists)
-                    |
- ┌──────────┬───────┴───────┬───────────────┬──────────────┬──────────────┬──────────────────────┐
- agents     tasks           workflows       governance     memory         integrations
- registry   task_manager    registry        approvals      memory_manager unity (read-only + records)
- base_agent dependency_mgr  engine          budget (ledger)               git (read-only allowlist, redacted)
- execution  validator       (run lifecycle) audit, policy                 steam (checklist only)
+ ┌─────────┬────────┴────────┬──────────────┬─────────────┬──────────────┬─────────────────────┐
+ agents    tasks             workflows      governance    memory         studio                integrations
+ registry  task_manager      registry       approvals     memory_manager scheduler (sequential) unity / git / steam
+ lifecycle dependency_mgr    engine         budget        embeddings     director (rule-based)
+ runtime   validator         (versions,     audit         (interface)    reports, events
+ messaging                    runs, recovery) policy
  adapter
-                    |                                providers: deterministic (thread | process-isolated)
-        core: config · database(transaction, backup) · migrations · models      | claude_assisted | external_api(disabled)
-              identity · fs_policy · permissions · exceptions · logging · health
+                    |                          providers: deterministic (thread | process) | claude_assisted
+        core: config · database(transaction, backup) · migrations(FK-off mode) · models · identity       | external_api (DISABLED)
+              fs_policy · permissions · exceptions · logging · health                                    | local_model (NOT_CONFIGURED)
                     |
-        SQLite (database/migrations/001..006, triggers enforce key invariants)
+        SQLite (database/migrations/001..012, 55 triggers enforce key invariants, FTS5 memory index)
 ```
 
-## Trust boundary (Phase 1.1)
-* A governed operation takes a **`Principal`**, issued by `IdentityService` (humans: after passphrase authentication;
-  agents/system: by trusted infrastructure) and HMAC-signed. Services call `identity.require_human(principal, permission)`.
-  Plain-string actors remain only as **unverified audit labels** for non-governed edits.
-* Authority is looked up from the operator's **current role in the database** at call time (see the role table in
-  `SECURITY.md`), not from anything the caller supplies.
-* Defence in depth: database triggers independently enforce the approval-gate, approval-decider, budget-allocation and
-  append-only (audit, ledger, memory-history) rules, so a coding mistake in another path cannot silently bypass them.
-* Limits (see `SECURITY.md` section 7): the boundary protects against caller-supplied identities, not against
-  malicious code inside the same process or direct file access to SQLite.
+## Trust boundary
+A governed operation takes a **`Principal`** issued by `IdentityService` (humans after passphrase authentication;
+agents/system by trusted infrastructure) and HMAC-signed; services call `identity.require_human(principal, permission)`. Plain
+strings are only unverified audit labels. Authority is read from the operator's current database role at call time. Database
+triggers independently enforce approval gates, approval immutability, budget allocations and append-only history. Limits are
+in `SECURITY.md` section 7 (notably: code inside the process can read the signing key).
 
-## Database (22 tables)
-Core: `agents` · `projects` · `tasks` · `task_dependencies` · `task_history` · `audit_log` (append-only, with
-`actor_verified`) · `schema_migrations`.
-Governance: `approvals` (scoped, revocable) · `budget_entries` (append-only ledger) · `budget_allocations` (append-only)
-· `budget_rejections` (append-only) · `usage_records` (non-financial) · `governance_unlock` (marker for the one
-sanctioned approval-requirement change).
-Identity: `operators`.
-Workflow/execution: `workflow_runs` · `workflow_run_stages` · `workflow_events` · `executions`.
-Memory: `memory_entries` · `memory_versions` (append-only).
-Unity: `unity_builds` · `unity_test_runs`.
-Foreign keys on, WAL for file DBs, UTC ISO timestamps, `uid` unique ids, `PRAGMA user_version` = schema version.
-Writes use `transaction()` (BEGIN IMMEDIATE, nested SAVEPOINTs, per-connection lock).
+## Layers (Phase 2-5)
+* **Workforce:** definitions -> lifecycle (authority-checked, CAS) -> runtime (context, versioned prompt, validation) ->
+  provider (status-gated) -> adapter (persistence, audit). Messaging records agent-to-agent traffic; delegation goes through
+  the task manager. See `AGENT_WORKFORCE.md`.
+* **Orchestration:** tasks (history, comments, deliverables, archive, readiness) -> workflows (versions, conditional stages,
+  retry/recovery) -> scheduler (eligibility, dedup, decisions) -> Studio Director (planning/monitoring). See
+  `TASK_MANAGEMENT.md`, `WORKFLOW_ENGINE.md`.
+* **Governance:** approvals (risk, evidence, thresholds, revocation, immutability) + policy engine + budget ledger + audit
+  (project, result). See `GOVERNANCE.md`, `BUDGET_MANAGEMENT.md`.
+* **Memory:** scopes + verification ladder + FTS5 retrieval + persisted conflicts. See `STUDIO_MEMORY.md`.
 
-## Task state machine
-`draft → pending → ready → assigned → in_progress → review → completed`, plus `blocked`, `revision_required`,
-`failed` (→ `pending` = retry), `cancelled`. Starting work needs completed dependencies, an active assignee and, if gated,
-a valid approval. Review → completed/revision requires a verified human with `review_tasks`.
+## Phases 6-8 layers
+* **production/** `deliverables.py` (versioned, reviewed), `quality.py` (measurable gates), `release.py` (Steam release
+  preparation, never publishes), `recovery.py` (failure classes, bounded retries, checkpoints, stalled tasks).
+* **integrations/unity/** `registry.py` (project registry + asset manifest), `csharp.py` (basic regex inventory),
+  `runner.py` (bounded batch-mode execution, disabled by default).
+* **studio/** `projects.py` (profile, milestones, execution modes), `insights.py` (read-only dashboard aggregations).
+* **dashboard/views/** ten navigation pages that call these services; no business rules in pages.
+See `FINAL_SYSTEM_ARCHITECTURE.md`.
 
-## Workflow runs
-`RPG_GAME_PRODUCTION` (13 stages) generates tasks + dependencies. Modes: `planning_only` (stages cannot start) and
-`manual_execution` (set deliberately, audited). Retry limits, recovery, pause/resume/cancel, event history.
+## Database (47 tables)
+`agent_lifecycle_events`, `agent_messages`, `agent_versions`, `agents`, `approvals`, `audit_log`, `budget_allocations`,
+`budget_category_limits`, `budget_entries`, `budget_rejections`, `budget_reservations`, `executions`, `governance_unlock`,
+`memory_conflicts`, `memory_entries`, `memory_fts`, `memory_verification_events`, `memory_versions`, `operators`, `projects`,
+`scheduler_decisions`, `schema_migrations`, `task_comments`, `task_deliverables`, `task_dependencies`, `task_history`,
+`tasks`, `unity_builds`, `unity_test_runs`, `usage_records`, `workflow_definitions`, `workflow_events`,
+`workflow_run_stages`, `workflow_runs`; Phases 6-8 (migration 011): `checkpoints`, `deliverable_reviews`,
+`deliverable_versions`, `deliverables`, `project_assets`, `project_milestones`, `quality_gates`, `release_plans`,
+`task_failures`, `unity_projects`, `unity_runs`; migration 012: `project_members`, `project_member_events` (details in `DATABASE.md`, `FINAL_SYSTEM_ARCHITECTURE.md`).
 
-## Execution honesty model
-Separate facts per task: agent registered · task scheduled · task executed · AI execution completed (attested by a
-verified human) · result verified (verified human). Providers: deterministic (registered handlers; thread, or
-process-isolated for enforceable timeouts), claude_assisted (prepares a brief; a human runs Claude Code and attests),
-external_api (always disabled).
-
-## Deviations from the requested structure (and why)
+## Deviations from the originally requested structure (and why)
 | Requested | Actual | Reason |
 |---|---|---|
 | top-level `core/ studio/ ...` packages | `src/studioos/...` | src layout avoids name clashes with data dirs (`agents/`, `memory/`, `projects/`) |
-| `agents/definitions/` | `agents/<id>/profile.yaml` + `instructions.md` | one folder per role keeps the long instruction text beside its definition |
-| `dashboard/pages/` | `dashboard/views/` with `st.navigation` | **Streamlit's legacy `pages/` auto-discovery crashes the app after any widget interaction** (found in Phase 1.1); a differently named package avoids it |
-| `core/` file list | added `identity.py`, `fs_policy.py`, `health.py`; backup in `database.py` | identity/path policy and health belong with core infra |
+| `agents/<id>/` | `agents/<id>/profile.yaml` + `instructions.md` | one folder per role keeps the long instruction text beside its definition |
+| `dashboard/pages/` | `dashboard/views/` with `st.navigation` | Streamlit's legacy `pages/` auto-discovery crashes the app after any widget interaction |
+| `core/` file list | added `identity.py`, `fs_policy.py`, `health.py` | identity/path policy and health belong with core infra |
 | `workflows/definitions/` | `src/studioos/workflows/definitions/*.yaml` | shipped with code |
 | separate `integrations` modules | `unity/project.py`, `unity/records.py`, `git/`, `steam/` | read-only inspection vs DB records |
+| Studio Director as a separate package | `studio/director.py` | it composes services owned by `studio/` |

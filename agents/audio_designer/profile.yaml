@@ -27,3 +27,14 @@ permissions:
 - write_docs
 status: active
 version: 1.0.0
+capabilities:
+- sound-design
+- music-direction
+- audio-implementation-planning
+- licensing-notes
+required_context:
+- Vision pillars
+- Game events needing audio
+quality_requirements:
+- Every audio source has a licensing note
+- Cue list maps to game events

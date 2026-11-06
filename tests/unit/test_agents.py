@@ -25,7 +25,8 @@ def reg(conn):
 def valid_def(**over):
     d = dict(id="test_agent", name="T", department="Test", role="r", mission="a mission statement here",
              responsibilities=["x"], required_inputs=["i"], expected_outputs=["o"],
-             acceptance_criteria=["c"], permissions=["read_project"], version="1.0.0",
+             acceptance_criteria=["c"], capabilities=["cap"], required_context=["ctx"],
+             quality_requirements=["q"], permissions=["read_project"], version="1.0.0",
              instructions="do things")
     d.update(over)
     return d
@@ -55,7 +56,14 @@ def test_activation_persists_across_reload(reg):
     reg.load_directory()  # reload must not silently re-activate
     assert reg.get("qa_engineer").status == AgentStatus.INACTIVE
     assert len(reg.list(AgentStatus.ACTIVE)) == 13
-    reg.activate("qa_engineer")
+    from tests.conftest import make_people
+    from studioos.core.identity import IdentityService
+    reg.identity = reg.lifecycle.identity = IdentityService(reg.conn)
+    people = make_people(reg.identity)
+    with pytest.raises(Exception):                       # a name string cannot re-enable an agent
+        reg.activate("qa_engineer", "Vidhya")
+    assert reg.get("qa_engineer").status == AgentStatus.INACTIVE
+    reg.activate("qa_engineer", people.operator)
     assert reg.get("qa_engineer").status == AgentStatus.ACTIVE
     with pytest.raises(NotFoundError):
         reg.get("nope")
