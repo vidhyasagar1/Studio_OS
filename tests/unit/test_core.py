@@ -25,8 +25,8 @@ def conn():
 
 def test_migrations_apply_and_track_version(conn):
     assert migrations.pending(conn) == []
-    assert migrations.current_version(conn) == migrations.latest_version() == 12
-    assert len(migrations.applied_versions(conn)) == 12
+    assert migrations.current_version(conn) == migrations.latest_version() == 13
+    assert len(migrations.applied_versions(conn)) == 13
     assert migrations.migrate(conn) == []   # idempotent
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert {"agents", "tasks", "approvals", "budget_entries", "audit_log", "memory_entries",

@@ -38,11 +38,12 @@ that a broken rebuild rolls back completely (`tests/unit/test_migrations_upgrade
 * **Memory:** `memory_entries`, `memory_versions`, `memory_verification_events`, `memory_conflicts`, `memory_fts`
   (+ FTS5's internal `memory_fts_*` shadow tables).
 * **Unity:** `unity_builds`, `unity_test_runs`, `unity_projects` (registry), `project_assets` (manifest), `unity_runs`.
+* **Security operations (013):** `operator_sessions` (persisted session registry; append-only, revocation is final); `audit_log` gained `correlation_id`, `prev_hash`, `row_hash` (hash chain verified by `AuditManager.verify_chain`) and indexes on actor/action/result.
 * **Access (012):** `project_members`, `project_member_events` (append-only); `projects.access_mode` ('open' legacy / 'members').
 * **Production (011):** `project_milestones`, `deliverables`, `deliverable_versions`, `deliverable_reviews`, `quality_gates`,
   `release_plans`, `task_failures`, `checkpoints`. Projects gained genre, platform, engine, production_stage, execution_mode.
 
-## Integrity enforced in the database (55 triggers)
+## Integrity enforced in the database (58 triggers)
 Append-only: audit log, ledger, allocations, rejections, category limits, memory versions, verification events, agent
 lifecycle/versions/messages, task comments, workflow definitions, scheduler decisions. Approvals: immutable request, final
 decision, decider guard, no deletes. Tasks: protected `approval_category`, valid `gate_approval_id`, gated tasks cannot start

@@ -14,6 +14,7 @@ from typing import Callable, Optional
 
 import streamlit as st
 
+from ...core import correlation
 from ...core.exceptions import StudioOSError
 from ...core.identity import Permission, Principal
 from ...core.models import Project
@@ -101,7 +102,8 @@ def operator_or_none(o) -> Optional[Principal]:
 def run_action(fn: Callable[[], object], success: str = "Done.") -> bool:
     """Run a service call, showing domain errors (escaped) instead of crashing the page."""
     try:
-        fn()
+        with correlation.scope():                      # one correlation id ties together every audit event of this click
+            fn()
     except StudioOSError as e:
         st.error(md_escape(e, 500))
         return False

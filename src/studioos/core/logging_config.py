@@ -28,12 +28,23 @@ def redact(text: str) -> str:
     return text
 
 
+# Any value stored under a key whose NAME says it is a credential is replaced whatever the value looks like.
+_SENSITIVE_KEY = re.compile(r"(?i)(pass(word|phrase|wd)?|secret|api[_-]?key|(access|refresh|auth|id|bearer)[_-]?token|"
+                            r"^token$|bearer|authorization|credential|private[_-]?key|pw[_-]?hash|^salt$|session[_-]?id|cookie)")
+
+
+def is_sensitive_key(key: Any) -> bool:
+    return isinstance(key, str) and bool(_SENSITIVE_KEY.search(key))
+
+
 def redact_obj(obj: Any) -> Any:
-    """Recursively redact strings inside dicts/lists (used for audit details)."""
+    """Recursively redact strings inside dicts/lists (used for audit details). Values under credential-like KEYS are replaced
+    entirely; other strings go through the secret/e-mail patterns."""
     if isinstance(obj, str):
         return redact(obj)
     if isinstance(obj, dict):
-        return {k: redact_obj(v) for k, v in obj.items()}
+        return {k: ("[REDACTED]" if is_sensitive_key(k) and v not in (None, "", False) else redact_obj(v))
+                for k, v in obj.items()}
     if isinstance(obj, (list, tuple)):
         return [redact_obj(v) for v in obj]
     return obj
@@ -49,7 +60,7 @@ class JsonFormatter(logging.Formatter):
         }
         extra = getattr(record, "fields", None)
         if isinstance(extra, dict):
-            payload.update({k: redact(str(v)) for k, v in extra.items()})
+            payload.update({k: ("[REDACTED]" if is_sensitive_key(k) else redact(str(v))) for k, v in extra.items()})
         if record.exc_info:
             payload["exc"] = redact(self.formatException(record.exc_info))
         return json.dumps(payload, ensure_ascii=False)

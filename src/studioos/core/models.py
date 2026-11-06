@@ -292,6 +292,10 @@ class AuditEntry(BaseModel):
     result: str = "success"
     actor_verified: bool = False
     details: dict[str, Any] = Field(default_factory=dict)
+    uid: str = ""
+    correlation_id: str = ""
+    prev_hash: str = ""
+    row_hash: str = ""
 
 
 class MemoryEntry(BaseModel):

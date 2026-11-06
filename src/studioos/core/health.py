@@ -49,6 +49,12 @@ def run_health_checks(settings: Settings, conn: Optional[sqlite3.Connection] = N
             checks.append(HealthCheck("db:foreign_keys", fk == 1, f"foreign_keys={fk}"))
             cur, latest = current_version(conn), latest_version()
             checks.append(HealthCheck("db:schema_current", cur == latest, f"version {cur} / latest {latest}"))
+            if cur >= 13:
+                from ..governance.audit_manager import AuditManager
+                chain = AuditManager(conn).verify_chain()
+                checks.append(HealthCheck("audit:chain", chain["ok"], (
+                    f"{chain['hashed']} hashed rows, {chain['legacy_unchained']} legacy, head {chain['head'][:12] or 'none'}"
+                    if chain["ok"] else f"BROKEN at row {chain['first_break']}: {chain['reason']}")))
             bad = conn.execute("PRAGMA foreign_key_check").fetchall()
             checks.append(HealthCheck("db:fk_consistency", not bad, f"{len(bad)} violation(s)"))
         except sqlite3.Error as e:

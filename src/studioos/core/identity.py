@@ -211,8 +211,12 @@ class IdentityService:
             raise NotFoundError(f"active operator '{name}' not found")
         if row["role"] == "owner" and self._owners_left_after(name) == 0:
             raise ValidationFailed("cannot deactivate the last active owner")
+        if (name or "").lower() == actor.id.lower():
+            raise ValidationFailed("you cannot deactivate your own account; ask another owner")
         with transaction(self.conn):
             self.conn.execute("UPDATE operators SET active=0 WHERE id=?", (row["id"],))
+            self.conn.execute("UPDATE operator_sessions SET revoked_at=?, revoked_by=?, revoke_reason='operator deactivated' "
+                              "WHERE LOWER(operator)=LOWER(?) AND revoked_at IS NULL", (self._now(), actor.id, name))
             self._log(actor, "operator.deactivated", name)
         return self._operator(row["id"])
 
@@ -225,6 +229,8 @@ class IdentityService:
             raise NotFoundError(f"active operator '{name}' not found")
         if row["role"] == "owner" and role != "owner" and self._owners_left_after(name) == 0:
             raise ValidationFailed("cannot demote the last active owner")
+        if (name or "").lower() == actor.id.lower():
+            raise ValidationFailed("you cannot change your own role")
         with transaction(self.conn):
             self.conn.execute("UPDATE operators SET role=? WHERE id=?", (role, row["id"]))
             self._log(actor, "operator.role_changed", name, from_role=row["role"], to_role=role)
@@ -256,6 +262,7 @@ class IdentityService:
             self.conn.execute("UPDATE operators SET failed_attempts=0, locked_until=NULL, last_login=? WHERE id=?",
                               (self._now(), row["id"]))
         p = self._issue(row["name"], PrincipalType.HUMAN, row["role"], self.session_ttl_minutes)
+        self._record_session(p)
         self._log(p, "auth.succeeded", row["name"], role=row["role"])
         return p
 
@@ -270,9 +277,77 @@ class IdentityService:
             raise ValidationFailed("invalid component name")
         return self._issue(f"system:{component}", PrincipalType.SYSTEM, "system", AGENT_TOKEN_MINUTES)
 
-    def revoke_session(self, principal: Principal) -> None:
+    def revoke_session(self, principal: Principal, reason: str = "sign-out", by: Optional[str] = None) -> None:
         if isinstance(principal, Principal):
             self._revoked.add(principal.session_id)
+            if principal.type is PrincipalType.HUMAN:
+                with transaction(self.conn):
+                    self.conn.execute("UPDATE operator_sessions SET revoked_at=?, revoked_by=?, revoke_reason=? "
+                                      "WHERE session_id=? AND revoked_at IS NULL",
+                                      (self._now(), by or principal.id, reason, principal.session_id))
+                self._log(principal.id, "auth.signed_out", principal.id, reason=reason)
+
+    def _record_session(self, p: Principal) -> None:
+        with transaction(self.conn):
+            self.conn.execute("INSERT INTO operator_sessions (session_id,operator,role,issued_at,expires_at) VALUES (?,?,?,?,?)",
+                              (p.session_id, p.id, p.role, p.issued_at, p.expires_at))
+
+    def _session_revoked(self, session_id: str) -> bool:
+        r = self.conn.execute("SELECT revoked_at FROM operator_sessions WHERE session_id=?", (session_id,)).fetchone()
+        return bool(r and r[0])
+
+    def active_sessions(self, by: Principal, operator: Optional[str] = None) -> list[dict]:
+        """Sessions that are neither revoked nor expired. Needs manage_operators (an operator may list their own)."""
+        p = self.verify(by)
+        if operator is None or operator.lower() != p.id.lower():
+            self.require_human(p, Permission.MANAGE_OPERATORS)
+        q, a = ("SELECT session_id, operator, role, issued_at, expires_at FROM operator_sessions "
+                "WHERE revoked_at IS NULL AND expires_at > ?"), [self._now()]
+        if operator is not None:
+            q, a = q + " AND LOWER(operator)=LOWER(?)", [*a, operator]
+        return [dict(r) | {"session_id": r["session_id"][:8] + "..."} for r in self.conn.execute(q + " ORDER BY issued_at DESC", a)
+                if r["session_id"] not in self._revoked]
+
+    def revoke_operator_sessions(self, name: str, by: Principal, reason: str) -> int:
+        actor = self.require_human(by, Permission.MANAGE_OPERATORS)
+        if not reason or not reason.strip():
+            raise ValidationFailed("a reason is required to revoke sessions")
+        ids = [r[0] for r in self.conn.execute(
+            "SELECT session_id FROM operator_sessions WHERE LOWER(operator)=LOWER(?) AND revoked_at IS NULL", (name,))]
+        with transaction(self.conn):
+            self.conn.execute("UPDATE operator_sessions SET revoked_at=?, revoked_by=?, revoke_reason=? "
+                              "WHERE LOWER(operator)=LOWER(?) AND revoked_at IS NULL", (self._now(), actor.id, reason.strip(), name))
+        self._revoked.update(ids)
+        self._log(actor, "operator.sessions_revoked", name, count=len(ids), reason=reason.strip())
+        return len(ids)
+
+    def reactivate_operator(self, name: str, by: Principal) -> Operator:
+        actor = self.require_human(by, Permission.MANAGE_OPERATORS)
+        row = self.conn.execute("SELECT id FROM operators WHERE name=? AND active=0", (name,)).fetchone()
+        if row is None:
+            raise NotFoundError(f"inactive operator '{name}' not found")
+        with transaction(self.conn):
+            self.conn.execute("UPDATE operators SET active=1, failed_attempts=0, locked_until=NULL WHERE id=?", (row["id"],))
+            self._log(actor, "operator.reactivated", name)
+        return self._operator(row["id"])
+
+    def describe_operator(self, name: str, by: Principal) -> dict:
+        """Permission inspector: role, status, effective permissions, project memberships, security state. manage_operators, or
+        the operator themself."""
+        p = self.verify(by)
+        if p.id.lower() != (name or "").lower():
+            self.require_human(p, Permission.MANAGE_OPERATORS)
+        row = self.conn.execute("SELECT * FROM operators WHERE LOWER(name)=LOWER(?)", (name,)).fetchone()
+        if row is None:
+            raise NotFoundError(f"operator '{name}' not found")
+        members = [dict(r) for r in self.conn.execute(
+            "SELECT project_id, role FROM project_members WHERE LOWER(operator)=LOWER(?) ORDER BY project_id", (row["name"],))]
+        active = self.conn.execute("SELECT COUNT(*) FROM operator_sessions WHERE LOWER(operator)=LOWER(?) AND revoked_at IS NULL "
+                                   "AND expires_at > ?", (row["name"], self._now())).fetchone()[0]
+        return {"name": row["name"], "role": row["role"], "active": bool(row["active"]),
+                "permissions": sorted(ROLE_PERMISSIONS[row["role"]]), "projects": members, "last_login": row["last_login"],
+                "failed_attempts": row["failed_attempts"], "locked_until": row["locked_until"],
+                "created_by": row["created_by"], "created_at": row["created_at"], "active_sessions": active}
 
     # ------------------------------------------------------------ verification
     def verify(self, principal: object) -> Principal:
@@ -285,7 +360,8 @@ class IdentityService:
             raise AuthenticationError("principal failed signature verification (forged or altered)")
         if principal.expires_at < self._now():
             raise AuthenticationError("session expired; sign in again")
-        if principal.session_id in self._revoked:
+        if principal.session_id in self._revoked or (principal.type is PrincipalType.HUMAN
+                                                     and self._session_revoked(principal.session_id)):
             raise AuthenticationError("session was signed out")
         if principal.type is PrincipalType.HUMAN:
             row = self.conn.execute("SELECT role, active FROM operators WHERE LOWER(name)=LOWER(?)",
