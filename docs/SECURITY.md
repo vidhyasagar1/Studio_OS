@@ -1,0 +1,158 @@
+# Security
+
+Status: Phase 1.1 (governance hardening). This document separates what is **implemented and tested** from what is
+**planned** or **not covered**. If it is not in the first two sections, do not rely on it.
+
+## 1. Threat model (what these controls are for)
+
+Protected against: **untrusted input** - text typed in the dashboard or CLI, content produced by AI/agents, names and
+parameters passed to service methods, files and paths supplied by a user.
+
+NOT protected against: **code running inside the StudioOS process** (it can read the signing key, call
+`IdentityService.issue_*`, or `approvals.consume`), **anyone with file access to the SQLite file** (they can drop
+triggers or edit tables), a compromised OS account, or network attackers (the dashboard has no TLS and is meant for
+`localhost`). See section 6.
+
+## 2. Identity and authorization (implemented)
+
+* **Authority is a signed `Principal` object, never a name.** A `str` actor is only an *unverified audit label*;
+  every governed operation rejects it (`AuthenticationError: a name string is not proof of identity`).
+* **Human principals** come only from `IdentityService.authenticate(name, passphrase)` against a configured
+  **operator** (scrypt N=2^14,r=8,p=1 with per-operator salt; passphrase min 12 chars; 5 failures => 15 min lockout;
+  generic error messages, so no user enumeration; failures audited).
+* **Operator names** may not contain reserved words (`agent system bot claude assistant workflow automation admin ...`).
+  The first operator must be `owner` and is bootstrapped through the local CLI (`operator-add`); the dashboard
+  cannot create operators. Later operators need an owner.
+* **Agent / system principals** are issued by trusted infrastructure (`StudioOrchestrator.agent_principal`,
+  `IdentityService.issue_system`), carry **no operator permissions**, and expire after 60 minutes. An inactive agent
+  cannot be issued one, and an already-issued one stops working for memory when the agent is deactivated.
+* **Every principal is HMAC-SHA256 signed** with a per-process random key. Services re-verify signature, expiry,
+  sign-out, and the operator's **current** role/active flag in the database on each governed call, so edited,
+  forged, expired, signed-out, demoted or deactivated principals are refused. Sessions end when the process restarts.
+
+| Role | Permissions |
+|---|---|
+| `owner` | all, including `change_governance` and `manage_operators` |
+| `approver` | operate, review_tasks, attest_ai, verify_results, verify_memory, write_studio_memory, **approve_requests**, **approve_budget**, record_expenditure |
+| `operator` | operate, review_tasks, attest_ai, verify_results |
+| `viewer` | none (read-only in the dashboard) |
+
+Governed operations and the permission they require (all need a **verified human**; agent/system principals can never hold them):
+
+| Operation | Permission |
+|---|---|
+| decide / revoke an approval | `approve_requests` |
+| review a task (review -> completed / revision_required) | `review_tasks` |
+| attest that Claude produced an output / verify a result | `attest_ai` / `verify_results` |
+| set an approved budget | `approve_budget` |
+| record actual expenditure | `record_expenditure` |
+| verify (elevate) AI-written memory / write studio memory | `verify_memory` / `write_studio_memory` |
+| add, change or remove a task's approval requirement | `change_governance` |
+| record a *successful* Unity build, seed demo data, change log level | `operate` |
+| create/deactivate operators, change roles | `manage_operators` |
+
+## 3. Approval requirements (implemented)
+
+* Categories: purchase, paid subscription, external publish, destructive operation, production release, protected Git operation.
+* Approvals are **single-use**, **category-specific**, **expiring** (default 72 h) and **revocable**. Spend approvals
+  (purchase / paid subscription) are additionally **scoped to a project, a maximum amount and a currency**.
+* Gated tasks: a task created with an `approval_category` cannot start (`assigned -> in_progress`) without a matching,
+  unrevoked approval, which is consumed atomically with the transition. The approval id is stored on the task and
+  **re-validated at the execution boundary** (`ExecutionAdapter.run`), so revoking it stops further execution.
+* The gate **cannot be removed or changed** through `update_task` (rejected) or any other service path. Only
+  `set_approval_requirement` (owner, audited with reason and old/new value, only before work starts) can. Database
+  triggers enforce the same rule against other code paths: `approval_category` cannot change outside that operation,
+  `gate_approval_id` must reference a valid consumed approval, and a gated task cannot enter `in_progress` without one.
+* An approval cannot be written as `approved` by raw SQL unless `decided_by` is an **active owner/approver operator**.
+
+## 4. Memory trust (implemented)
+
+Trust is **derived from the verified principal**; there is no caller-supplied trust or `source_type`.
+
+| Writer | Studio memory | Project memory | Agent memory | Stored trust |
+|---|---|---|---|---|
+| human (owner/approver) | yes | yes | yes | `human` |
+| human (operator) | no | yes | yes | `human` |
+| agent | **never** | yes | only its own | `ai_unverified` |
+| system | no | yes | yes | `system` |
+
+An agent editing a human entry downgrades it to `ai_unverified`. Only `verify()` by a human with `verify_memory`
+elevates trust. Updates require the version you read (optimistic concurrency); version history is append-only
+(database triggers); provenance changes are audited; project memory is isolated (id lookups can be project-scoped).
+
+## 5. Expenditure controls (implemented)
+
+* The `paid=False` escape hatch **no longer exists**. Non-financial usage (time, quotas) goes to `usage_records`
+  and can never change budget totals.
+* An actual expenditure requires **all** of: positive amount (<= 2 decimals, finite, bounded), currency equal to the
+  project's allocation currency, project, expense category, unique reference (invoice/receipt id), an **approved
+  allocation with headroom**, a valid scoped single-use approval, a verified human recorder with
+  `record_expenditure`, and it writes an audit record. Duplicates (same reference) and overspend are rejected under a
+  `BEGIN IMMEDIATE` transaction; if anything after approval consumption fails, the whole operation rolls back.
+* **Rejected attempts are recorded** (`budget_rejections` + audit) with who tried what and why.
+* The ledger (`budget_entries`), allocations and rejections are **append-only** (triggers). `projects.approved_budget`
+  can change only together with a new allocation row. DB triggers also refuse any `actual` row lacking an approval,
+  positive amount or reference.
+
+## 6. Dashboard, files, Git, timeouts (implemented)
+
+* **HTML injection.** Untrusted text never reaches `unsafe_allow_html`. The only such call is a **static CSS constant**
+  (enforced by a test). Text embedded in Markdown goes through `md_escape` (no HTML, links, images, emphasis, math,
+  emoji codes); long untrusted content (descriptions, memory, AI output, instructions) is shown with `st.text`.
+  Tests inject script/event-handler/link/image/malformed/special-character payloads into every field and verify
+  rendering, and a meta-test proves the checker fails on the old vulnerable patterns. *Not verified in a real browser.*
+* **Filesystem.** Dashboard/CLI paths (Unity validation, XML ingestion, Markdown import, build evidence) must be
+  absolute and resolve (following symlinks/junctions) inside configured roots (`STUDIOOS_UNITY_ROOTS`,
+  `STUDIOOS_IMPORT_ROOTS`, `STUDIOOS_EVIDENCE_ROOTS`; defaults are specific repo folders). `..`, UNC/device paths,
+  alternate data streams and NUL bytes are rejected; file type and size are enforced; the check happens **before**
+  existence so outside paths give one identical answer (no existence oracle). `health_check` fails if a root is a
+  drive root, the home folder or the repo's parent. A NTFS-junction escape test passes; the symlink escape test needs
+  a privilege that is not available on this machine and was skipped.
+* **Git.** `GitInspector` runs fixed-argv `git` with `shell=False`, an allowlist of read-only commands, a timeout, a
+  minimal environment, `GIT_TERMINAL_PROMPT=0`, and `-c core.fsmonitor=false`. Credentials in URLs, token forms and
+  `key=value` secrets are redacted from output, errors and logs. Mutating Git operations are not implemented.
+* **Timeouts.** Python cannot kill a thread. A timed-out *thread* handler is reported as `timed_out` with an explicit
+  error and `may_still_be_running=true` (a test proves it keeps running). Handlers that need **enforceable**
+  termination are registered as *process-isolated* (`register_isolated_handler("pkg.mod:fn")`): they run in a spawned
+  process that is terminated, then killed, and the result records whether termination was confirmed (a test proves
+  the process cannot finish its work after a timeout). The built-in handler is thread-based and only produces a
+  template; nothing is claimed stopped unless it was.
+* **Other.** Secrets are `SecretStr` and redacted from logs/audit; `audit_log` is append-only; YAML is `safe_load`;
+  NUnit XML rejects DTD/entities; SQL is parameterised (the f-string SQL only joins fixed fragments); no network
+  client exists; external AI API execution is disabled and unimplemented.
+
+## 7. Known limitations and residual risks (read these)
+
+1. **In-process trust boundary.** Any Python code in the process can read the signing key, mint agent/system
+   principals, or call `approvals.consume()` (consumption is not authenticated; *decisions* are). Agents are
+   configuration, not sandboxed code. Real isolation needs process separation or OS-level identity (Phase 2).
+2. **Local passphrase auth only.** No MFA, no SSO, no password-reset flow. `STUDIOOS_OPERATOR_PASSPHRASE`, if used,
+   lives in the process environment. Sessions are per process and end on restart.
+3. **Dashboard has no TLS or network hardening.** Use on `localhost` only. The `viewer` role is enforced in the
+   dashboard layer (services accept plain-string actors for *non-governed* edits such as titles and descriptions;
+   those are recorded as unverified in the audit log).
+4. **SQLite protections are tamper-resistant, not tamper-proof.** Triggers and the `operators` table can be changed
+   by anyone with file access. The database and backups are unencrypted.
+5. **Money is stored as `REAL` with 2-decimal validation and rounded sums**, not integer minor units.
+   Revoking a *consumed* spend approval does not reverse recorded ledger entries.
+6. **Heuristics:** reserved-name blocking and log redaction are pattern-based and can miss novel forms. Markdown
+   escaping was verified with AppTest, not a browser.
+7. **Application guards cannot stop a direct `git push`.** Enable GitHub branch protection on `main`.
+8. **Process-isolated handlers** must be importable by name; a killed handler may leave partial side effects on disk.
+9. Planned (Phase 2, **not implemented**): OS-user/SSO identity, process-separated agents, MFA, encryption at rest,
+   integer-cents ledger, signed releases, automated dependency/secret scanning in CI.
+
+## 8. Original audit findings -> status
+
+| Finding | Fix | Regression tests |
+|---|---|---|
+| Names like Claude/Agent Smith/automation accepted as humans | Principal-based identity; denylist removed | `tests/security/test_identity.py` |
+| `update_task(approval_category=None)` removed a gate | Field removed; governed `set_approval_requirement`; DB triggers; boundary re-check | `tests/security/test_gate_bypass.py` |
+| Agent could pass `source_type="human"` | Parameter removed; trust derived from principal | `tests/unit/test_memory.py` |
+| `paid=False` recorded spend with no controls | Removed; ledger rules + triggers; usage records split off | `tests/security/test_budget_controls.py` |
+| HTML injection via `unsafe_allow_html` | Escaped/native rendering; single static CSS use | `tests/security/test_html_injection.py` |
+| Unrestricted dashboard file paths | `FileAccessPolicy` roots | `tests/security/test_filesystem.py` |
+| `git remote -v` could expose credentials | Redaction everywhere | `tests/security/test_git_redaction.py` |
+| Timed-out handler thread keeps running | Honest reporting + process isolation | `tests/security/test_timeouts.py` |
+| (found during remediation) path policy was an existence oracle | Containment checked before existence | `test_filesystem.py` |
+| (found during remediation) Streamlit legacy `pages/` discovery crashed after any widget click | Package renamed `dashboard/views/` | `test_dashboard.py::test_full_app_sign_in_flow` |

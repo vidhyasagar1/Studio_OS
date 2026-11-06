@@ -1,0 +1,69 @@
+import streamlit as st
+
+from ...core.models import ActionCategory, ApprovalStatus
+from ...governance.approval_manager import SPEND_CATEGORIES
+from ...governance.policy_manager import POLICY_TABLE
+from ..components.ui import badge, md_escape, need_actor, plain, run_action, table
+
+
+def render(o) -> None:
+    st.header("Approval Center")
+    st.caption("Only a signed-in, authorized human can decide or revoke. Agents, system identities and typed names "
+               "are refused. Approvals are single-use, category-specific, scoped (spend) and expire.")
+    actor = need_actor(o)
+    pending = o.approvals.pending()
+    st.subheader(f"Pending ({len(pending)})")
+    if not pending:
+        st.caption("No pending approvals.")
+    for ap in pending:
+        with st.container(border=True):
+            st.markdown(f"**#{ap.id} {ap.category.value}** - {md_escape(ap.subject)}")
+            badge(ap.status.value)
+            scope = (f" | project {ap.project_id}, up to {ap.max_amount} {ap.currency}" if ap.max_amount else "")
+            st.caption(md_escape(f"requested by {ap.requested_by} at {ap.created_at}; expires {ap.expires_at}{scope}", 400))
+            if ap.details:
+                plain(ap.details)
+            note = st.text_input("Decision note", key=f"ap_note_{ap.id}")
+            c1, c2 = st.columns(2)
+            if c1.button("Approve", key=f"ap_ok_{ap.id}") and actor:
+                if run_action(lambda ap=ap: o.approvals.decide(ap.id, True, actor, note), "Approved"):
+                    st.rerun()
+            if c2.button("Reject", key=f"ap_no_{ap.id}") and actor:
+                if run_action(lambda ap=ap: o.approvals.decide(ap.id, False, actor, note), "Rejected"):
+                    st.rerun()
+    with st.expander("Request an approval"):
+        with st.form("ap_new"):
+            cat = st.selectbox("Category", [c.value for c in ActionCategory], key="ap_cat",
+                               format_func=lambda v: f"{v} - {POLICY_TABLE[ActionCategory(v)]}")
+            subject = st.text_input("Subject", key="ap_subject")
+            details = st.text_area("Details", key="ap_details")
+            projects = o.tasks.list_projects()
+            proj = st.selectbox("Project (spend approvals)", [None] + projects, key="ap_proj",
+                                format_func=lambda p: "-" if p is None else f"#{p.id} {p.name}"[:80])
+            amount = st.number_input("Maximum amount (spend approvals)", min_value=0.0, step=1.0, key="ap_amount")
+            currency = st.selectbox("Currency", ["USD", "EUR", "GBP", "CAD", "AUD", "JPY", "CHF", "SEK"], key="ap_cur")
+            if st.form_submit_button("Request") and actor:
+                spend = ActionCategory(cat) in SPEND_CATEGORIES
+                if run_action(lambda: o.approvals.request(
+                        ActionCategory(cat), subject, actor, details=details,
+                        project_id=proj.id if spend and proj else None,
+                        max_amount=amount if spend else None, currency=currency if spend else None),
+                        "Approval requested"):
+                    st.rerun()
+    st.subheader("History")
+    flt = st.selectbox("Filter", ["all"] + [s.value for s in ApprovalStatus], key="ap_filter")
+    rows = o.approvals.list(None if flt == "all" else ApprovalStatus(flt))
+    table([{"id": a.id, "category": a.category.value, "subject": a.subject, "status": a.status.value,
+            "requested_by": a.requested_by, "decided_by": a.decided_by, "used": a.consumed,
+            "revoked": a.revoked, "expires": a.expires_at} for a in rows], "No approvals recorded.")
+    approved = [a for a in rows if a.status == ApprovalStatus.APPROVED and not a.revoked]
+    if actor and approved:
+        with st.expander("Revoke an approval"):
+            sel = st.selectbox("Approval", approved, key="ap_rev_sel", format_func=lambda a: f"#{a.id} {a.subject}"[:90])
+            reason = st.text_input("Reason", key="ap_rev_reason")
+            if st.button("Revoke", key="ap_rev"):
+                if run_action(lambda: o.approvals.revoke(sel.id, actor, reason), "Revoked"):
+                    st.rerun()
+    st.subheader("Audit trail")
+    table([{"at": e.at, "actor": e.actor, "verified": e.actor_verified, "action": e.action, "approval": e.entity_id}
+           for e in o.audit.query(category="approval", limit=30)], "No approval audit entries.")

@@ -1,0 +1,278 @@
+"""Workflow engine: turns a workflow definition into tasks for a project and manages the run.
+
+It plans and tracks. It never executes agent work, and never triggers paid or external actions.
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+from typing import Any, Optional
+
+from ..core.database import transaction, utcnow_iso
+from ..core.exceptions import NotFoundError, ValidationFailed, WorkflowError
+from ..core.identity import actor_name
+from ..core.models import (RunStatus, TaskStatus, TERMINAL_STATUSES, WorkflowEvent, WorkflowRun)
+from ..tasks.task_manager import TaskManager
+from .workflow_registry import WorkflowRegistry
+
+MODES = ("planning_only", "manual_execution")
+
+
+class WorkflowEngine:
+    def __init__(self, conn: sqlite3.Connection, tasks: TaskManager, registry: WorkflowRegistry,
+                 audit=None, events=None):
+        self.conn, self.tasks, self.registry = conn, tasks, registry
+        self.audit, self.events = audit, events
+        self._syncing = False
+
+    # ------------------------------------------------------------ bookkeeping
+    def _event(self, run_id: int, event: str, actor: str, stage_id: Optional[str] = None, **details: Any):
+        self.conn.execute(
+            "INSERT INTO workflow_events (run_id,at,event,stage_id,actor,details) VALUES (?,?,?,?,?,?)",
+            (run_id, utcnow_iso(), event, stage_id, actor_name(actor), json.dumps(details)))
+        if self.audit:
+            self.audit.log(actor, f"workflow.{event}", "workflow_run", str(run_id), category="workflow",
+                           details={"stage": stage_id, **details})
+        if self.events:
+            self.events.publish(f"workflow.{event}", {"run_id": run_id, "stage": stage_id, **details})
+
+    def _set_run_status(self, run_id: int, status: RunStatus) -> None:
+        self.conn.execute("UPDATE workflow_runs SET status=?, updated_at=? WHERE id=?",
+                          (status.value, utcnow_iso(), run_id))
+
+    def get_run(self, run_id: int) -> WorkflowRun:
+        r = self.conn.execute("SELECT * FROM workflow_runs WHERE id=?", (run_id,)).fetchone()
+        if r is None:
+            raise NotFoundError(f"workflow run {run_id} not found")
+        return WorkflowRun(**dict(r))
+
+    def list_runs(self, project_id: Optional[int] = None) -> list[WorkflowRun]:
+        q, args = "SELECT id FROM workflow_runs", ()
+        if project_id is not None:
+            q, args = q + " WHERE project_id=?", (project_id,)
+        return [self.get_run(r[0]) for r in self.conn.execute(q + " ORDER BY id", args)]
+
+    def events_for(self, run_id: int) -> list[WorkflowEvent]:
+        self.get_run(run_id)
+        out = []
+        for r in self.conn.execute("SELECT * FROM workflow_events WHERE run_id=? ORDER BY id", (run_id,)):
+            d = dict(r)
+            d["details"] = json.loads(d["details"])
+            out.append(WorkflowEvent(**d))
+        return out
+
+    def _stages(self, run_id: int) -> list[sqlite3.Row]:
+        return self.conn.execute(
+            "SELECT * FROM workflow_run_stages WHERE run_id=? ORDER BY task_id", (run_id,)).fetchall()
+
+    def _stage_row(self, run_id: int, stage_id: str) -> sqlite3.Row:
+        r = self.conn.execute("SELECT * FROM workflow_run_stages WHERE run_id=? AND stage_id=?",
+                              (run_id, stage_id)).fetchone()
+        if r is None:
+            raise NotFoundError(f"stage '{stage_id}' not found in run {run_id}")
+        return r
+
+    def run_for_task(self, task_id: int) -> Optional[WorkflowRun]:
+        r = self.conn.execute("SELECT run_id FROM workflow_run_stages WHERE task_id=?", (task_id,)).fetchone()
+        return self.get_run(r[0]) if r else None
+
+    def mode_for_task(self, task_id: int) -> Optional[str]:
+        run = self.run_for_task(task_id)
+        return run.mode if run else None
+
+    # -------------------------------------------------------------- lifecycle
+    def initialize(self, workflow_id: str, project_id: int, actor: str,
+                   mode: str = "planning_only") -> WorkflowRun:
+        if mode not in MODES:
+            raise ValidationFailed(f"mode must be one of {MODES}")
+        wf = self.registry.get(workflow_id)
+        self.tasks.get_project(project_id)
+        for s in wf.stages:  # fail early, before creating anything
+            self.tasks._require_active_agent(s.agent)
+        now = utcnow_iso()
+        with transaction(self.conn):
+            cur = self.conn.execute(
+                "INSERT INTO workflow_runs (workflow_id,project_id,mode,created_by,created_at,updated_at) "
+                "VALUES (?,?,?,?,?,?)", (wf.id, project_id, mode, actor_name(actor), now, now))
+            run_id = cur.lastrowid
+            task_ids: dict[str, int] = {}
+            for s in wf.topological_stages():
+                t = self.tasks.create_task(
+                    project_id, s.name,
+                    description=f"{s.description}\n\n(workflow {wf.id} v{wf.version}, stage '{s.id}')",
+                    priority=s.priority, acceptance_criteria=s.acceptance_criteria,
+                    deliverables=s.deliverables, approval_category=s.approval_category,
+                    assignee_agent_id=s.agent, actor=actor)
+                task_ids[s.id] = t.id
+                self.conn.execute(
+                    "INSERT INTO workflow_run_stages (run_id,stage_id,task_id,max_retries) VALUES (?,?,?,?)",
+                    (run_id, s.id, t.id, s.max_retries if s.max_retries is not None else wf.max_retries))
+            for s in wf.stages:
+                for dep in s.depends_on:
+                    self.tasks.add_dependency(task_ids[s.id], task_ids[dep], actor)
+            for tid in task_ids.values():
+                self.tasks.submit(tid, actor)
+            self._event(run_id, "initialized", actor, workflow=wf.id, mode=mode, tasks=len(task_ids))
+        return self.get_run(run_id)
+
+    def start(self, run_id: int, actor: str) -> WorkflowRun:
+        run = self.get_run(run_id)
+        if run.status != RunStatus.INITIALIZED:
+            raise WorkflowError(f"run {run_id} is {run.status.value}; only initialized runs can start")
+        with transaction(self.conn):
+            self._set_run_status(run_id, RunStatus.RUNNING)
+            self._event(run_id, "started", actor)
+        self._refresh(run_id)
+        return self.get_run(run_id)
+
+    def pause(self, run_id: int, actor: str) -> WorkflowRun:
+        run = self.get_run(run_id)
+        if run.status != RunStatus.RUNNING:
+            raise WorkflowError(f"only a running run can be paused (is {run.status.value})")
+        with transaction(self.conn):
+            self._set_run_status(run_id, RunStatus.PAUSED)
+            self._event(run_id, "paused", actor)
+        return self.get_run(run_id)
+
+    def resume(self, run_id: int, actor: str) -> WorkflowRun:
+        run = self.get_run(run_id)
+        if run.status != RunStatus.PAUSED:
+            raise WorkflowError(f"only a paused run can be resumed (is {run.status.value})")
+        with transaction(self.conn):
+            self._set_run_status(run_id, RunStatus.RUNNING)
+            self._event(run_id, "resumed", actor)
+        self._refresh(run_id)
+        return self.get_run(run_id)
+
+    def cancel(self, run_id: int, actor: str, reason: str = "") -> WorkflowRun:
+        run = self.get_run(run_id)
+        if run.status in (RunStatus.COMPLETED, RunStatus.CANCELLED):
+            raise WorkflowError(f"run {run_id} is already {run.status.value}")
+        with transaction(self.conn):
+            cancelled = 0
+            for st in self._stages(run_id):
+                t = self.tasks.get_task(st["task_id"])
+                if t.status not in TERMINAL_STATUSES:
+                    self.tasks.transition(t.id, TaskStatus.CANCELLED, actor, f"run cancelled: {reason}")
+                    cancelled += 1
+            self._set_run_status(run_id, RunStatus.CANCELLED)
+            self._event(run_id, "cancelled", actor, reason=reason, tasks_cancelled=cancelled)
+        return self.get_run(run_id)
+
+    def switch_mode(self, run_id: int, mode: str, actor: str) -> WorkflowRun:
+        """Deliberate, audited change (e.g. planning_only -> manual_execution)."""
+        if mode not in MODES:
+            raise ValidationFailed(f"mode must be one of {MODES}")
+        run = self.get_run(run_id)
+        if run.status in (RunStatus.COMPLETED, RunStatus.CANCELLED):
+            raise WorkflowError("cannot change mode of a finished run")
+        with transaction(self.conn):
+            self.conn.execute("UPDATE workflow_runs SET mode=?, updated_at=? WHERE id=?",
+                              (mode, utcnow_iso(), run_id))
+            self._event(run_id, "mode_changed", actor, from_mode=run.mode, to_mode=mode)
+        return self.get_run(run_id)
+
+    # ---------------------------------------------------------------- stages
+    def task_for_stage(self, run_id: int, stage_id: str) -> int:
+        return self._stage_row(run_id, stage_id)["task_id"]
+
+    def begin_stage(self, run_id: int, stage_id: str, actor: str, approval_id: Optional[int] = None):
+        run = self.get_run(run_id)
+        if run.mode == "planning_only":
+            raise WorkflowError("run is planning-only: stages cannot be started. "
+                                "Switch mode deliberately with switch_mode().")
+        if run.status != RunStatus.RUNNING:
+            raise WorkflowError(f"run {run_id} is {run.status.value}, not running")
+        task_id = self.task_for_stage(run_id, stage_id)
+        t = self.tasks.transition(task_id, TaskStatus.IN_PROGRESS, actor, "stage started", approval_id)
+        with transaction(self.conn):
+            self._event(run_id, "stage_started", actor, stage_id)
+        return t
+
+    def fail_stage(self, run_id: int, stage_id: str, actor: str, reason: str = ""):
+        task_id = self.task_for_stage(run_id, stage_id)
+        t = self.tasks.transition(task_id, TaskStatus.FAILED, actor, reason or "stage failed")
+        with transaction(self.conn):
+            self._event(run_id, "stage_failed", actor, stage_id, reason=reason)
+        self._refresh(run_id)
+        return t
+
+    def retry_stage(self, run_id: int, stage_id: str, actor: str):
+        st = self._stage_row(run_id, stage_id)
+        if self.get_run(run_id).status in (RunStatus.CANCELLED, RunStatus.COMPLETED):
+            raise WorkflowError("run is finished")
+        if st["attempts"] >= st["max_retries"]:
+            raise WorkflowError(f"stage '{stage_id}' exhausted its {st['max_retries']} retries")
+        with transaction(self.conn):
+            self.conn.execute("UPDATE workflow_run_stages SET attempts=attempts+1 WHERE run_id=? AND stage_id=?",
+                              (run_id, stage_id))
+            self.tasks.transition(st["task_id"], TaskStatus.PENDING, actor,
+                                  f"retry {st['attempts'] + 1}/{st['max_retries']}")
+            self._event(run_id, "stage_retried", actor, stage_id, attempt=st["attempts"] + 1)
+        self._refresh(run_id)
+        return self.tasks.get_task(st["task_id"])
+
+    def recover(self, run_id: int, actor: str) -> dict[str, list[str]]:
+        """Retry every failed stage that has retries left; report the exhausted ones."""
+        retried, exhausted = [], []
+        for st in self._stages(run_id):
+            if self.tasks.get_task(st["task_id"]).status == TaskStatus.FAILED:
+                if st["attempts"] < st["max_retries"]:
+                    self.retry_stage(run_id, st["stage_id"], actor)
+                    retried.append(st["stage_id"])
+                else:
+                    exhausted.append(st["stage_id"])
+        with transaction(self.conn):
+            self._event(run_id, "recovery", actor, retried=retried, exhausted=exhausted)
+        self.sync_status(run_id)
+        return {"retried": retried, "exhausted": exhausted}
+
+    # ---------------------------------------------------------- state / sync
+    def _refresh(self, run_id: int) -> None:
+        run = self.get_run(run_id)
+        if run.status == RunStatus.RUNNING:
+            self.tasks.refresh(run.project_id, actor="system:workflow")
+        self.sync_status(run_id)
+
+    def sync_status(self, run_id: int) -> WorkflowRun:
+        run = self.get_run(run_id)
+        if run.status in (RunStatus.CANCELLED, RunStatus.PAUSED, RunStatus.INITIALIZED,
+                          RunStatus.COMPLETED):
+            return run
+        tasks = [(self.tasks.get_task(s["task_id"]), s) for s in self._stages(run_id)]
+        new = RunStatus.RUNNING
+        if tasks and all(t.status == TaskStatus.COMPLETED for t, _ in tasks):
+            new = RunStatus.COMPLETED
+        elif any(t.status == TaskStatus.FAILED and s["attempts"] >= s["max_retries"] for t, s in tasks):
+            new = RunStatus.FAILED
+        if new != run.status:
+            with transaction(self.conn):
+                self._set_run_status(run_id, new)
+                self._event(run_id, new.value, "system:workflow")
+        return self.get_run(run_id)
+
+    def on_task_changed(self, event) -> None:
+        """EventManager hook: keep runs in sync when task statuses change."""
+        if self._syncing:
+            return
+        run = self.run_for_task(event.payload.get("task_id", -1))
+        if run is None:
+            return
+        self._syncing = True
+        try:
+            self._refresh(run.id)
+        finally:
+            self._syncing = False
+
+    def progress(self, run_id: int) -> dict[str, Any]:
+        run = self.sync_status(run_id)
+        stages = []
+        for st in self._stages(run_id):
+            t = self.tasks.get_task(st["task_id"])
+            stages.append({"stage": st["stage_id"], "task_id": t.id, "status": t.status.value,
+                           "agent": t.assignee_agent_id, "attempts": st["attempts"],
+                           "max_retries": st["max_retries"]})
+        done = sum(1 for s in stages if s["status"] == "completed")
+        return {"run_id": run_id, "status": run.status.value, "mode": run.mode,
+                "completed": done, "total": len(stages),
+                "percent": round(100 * done / len(stages)) if stages else 0, "stages": stages}

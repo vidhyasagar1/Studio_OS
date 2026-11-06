@@ -1,0 +1,155 @@
+import streamlit as st
+
+from ...core.models import ActionCategory, TaskPriority, TaskStatus
+from ..components.ui import (badge, demo_notice, lines, md_escape, need_actor, plain, project_picker,
+                             run_action, table)
+
+
+def render(o) -> None:
+    st.header("Task Management")
+    project = project_picker(o, "tk_proj", allow_all=True)
+    if o.tasks.list_projects() == []:
+        return
+    if project is None:
+        demo_notice(o)
+    c = st.columns(4)
+    status = c[0].selectbox("Status", ["any"] + [s.value for s in TaskStatus], key="tk_status")
+    prio = c[1].selectbox("Priority", ["any"] + [p.value for p in TaskPriority], key="tk_prio")
+    agents = [a.id for a in o.agents.list()]
+    who = c[2].selectbox("Agent", ["any"] + agents, key="tk_agent")
+    text = c[3].text_input("Search", key="tk_text")
+    tasks = o.tasks.list_tasks(
+        project_id=project.id if project else None,
+        status=None if status == "any" else TaskStatus(status),
+        priority=None if prio == "any" else TaskPriority(prio),
+        assignee=None if who == "any" else who, text=text or None)
+    demo_ids = {p.id for p in o.tasks.list_projects() if p.is_demo}
+    table([{"id": t.id, "project": t.project_id, "demo": t.project_id in demo_ids, "title": t.title, "status": t.status.value,
+            "priority": t.priority.value, "agent": t.assignee_agent_id, "due": t.due_date,
+            "deps": len(o.tasks.deps.direct(t.id)),
+            "gate": t.approval_category.value if t.approval_category else ""} for t in tasks],
+          "No tasks match.")
+
+    actor = None
+    with st.expander("Create task"):
+        actor = need_actor(o)
+        pid = project.id if project else None
+        if pid is None:
+            st.caption("Pick a specific project above to create a task.")
+        with st.form("new_task"):
+            title = st.text_input("Title", key="nt_title")
+            desc = st.text_area("Description", key="nt_desc")
+            cc = st.columns(3)
+            nprio = cc[0].selectbox("Priority", [p.value for p in TaskPriority], index=1, key="nt_prio")
+            due = cc[1].text_input("Due date (YYYY-MM-DD)", key="nt_due")
+            gate = cc[2].selectbox("Requires approval for", ["(none)"] + [c.value for c in ActionCategory], key="nt_gate")
+            crit = st.text_area("Acceptance criteria (one per line)", key="nt_crit")
+            deliv = st.text_area("Deliverables (one per line)", key="nt_deliv")
+            agent = st.selectbox("Assign to", ["(unassigned)"] + agents, key="nt_agent")
+            if st.form_submit_button("Create task") and actor and pid:
+                if run_action(lambda: o.tasks.create_task(
+                        pid, title, desc, TaskPriority(nprio), lines(crit), lines(deliv), due or None,
+                        None if gate == "(none)" else ActionCategory(gate),
+                        None if agent == "(unassigned)" else agent, actor), "Task created"):
+                    st.rerun()
+    if not tasks:
+        return
+
+    st.subheader("Task detail")
+    t = st.selectbox("Task", tasks, key="tk_sel", format_func=lambda x: f"#{x.id} {x.title}")
+    t = o.tasks.get_task(t.id)
+    st.markdown(f"**{md_escape(t.title)}** priority `{t.priority.value}`")
+    badge(t.status.value)
+    plain(t.description, "(no description)")
+    cc = st.columns(2)
+    cc[0].markdown("**Acceptance criteria**\n" + ("\n".join(f"- {md_escape(x)}" for x in t.acceptance_criteria) or "_none_"))
+    cc[1].markdown("**Deliverables**\n" + ("\n".join(f"- {md_escape(x)}" for x in t.deliverables) or "_none_"))
+    deps = o.tasks.deps.direct(t.id)
+    st.caption(f"Depends on: {deps or 'nothing'}   |   Unmet: {o.tasks.deps.unmet(t.id) or 'none'}")
+    life = o.executions.lifecycle(t.id)
+    st.markdown("**Lifecycle:** " + "  ->  ".join(f"{'✅' if v else '⬜'} {k.replace('_', ' ')}" for k, v in life.items()))
+    with st.expander("History"):
+        table([h.model_dump() for h in o.tasks.history(t.id)])
+    execs = o.executions.list_for_task(t.id)
+    with st.expander(f"Executions ({len(execs)})"):
+        table([{"id": e.id, "provider": e.provider, "status": e.status.value, "ai_executed": e.ai_executed,
+                "verified": e.verified, "attested_by": e.attested_by, "verified_by": e.verified_by,
+                "error": e.error} for e in execs], "No executions recorded.")
+
+    actor = need_actor(o)
+    if not actor:
+        return
+    st.markdown("**Actions**")
+    a1, a2, a3 = st.columns(3)
+    with a1:
+        if t.status == TaskStatus.DRAFT and st.button("Submit (draft -> pending)", key="tk_submit"):
+            if run_action(lambda: o.tasks.submit(t.id, actor), "Submitted"):
+                st.rerun()
+        new_agent = st.selectbox("Assign to", agents, key="tk_assign_to")
+        if st.button("Assign", key="tk_assign"):
+            if run_action(lambda: o.tasks.assign(t.id, new_agent, actor), "Assigned"):
+                st.rerun()
+    with a2:
+        new = st.selectbox("Move to", [s.value for s in TaskStatus], key="tk_move")
+        appr = st.number_input("Approval id (gated tasks)", min_value=0, step=1, key="tk_appr")
+        note = st.text_input("Note", key="tk_note")
+        if st.button("Transition", key="tk_trans"):
+            if run_action(lambda: o.tasks.transition(t.id, TaskStatus(new), actor, note, int(appr) or None),
+                          "Status updated"):
+                st.rerun()
+    with a3:
+        others = [x for x in o.tasks.list_tasks(project_id=t.project_id) if x.id != t.id]
+        if others:
+            dep = st.selectbox("Add dependency on", others, key="tk_dep", format_func=lambda x: f"#{x.id} {x.title}")
+            if st.button("Add dependency", key="tk_dep_btn"):
+                if run_action(lambda: o.tasks.add_dependency(t.id, dep.id, actor), "Dependency added"):
+                    st.rerun()
+        if st.button("Refresh readiness", key="tk_refresh"):
+            n = o.tasks.refresh(t.project_id, actor)
+            st.success(f"{len(n)} task(s) promoted")
+            st.rerun()
+    result = st.text_area("Result notes", value=t.result, key="tk_result")
+    if st.button("Save result notes", key="tk_save_result"):
+        if run_action(lambda: o.tasks.set_result(t.id, result, actor), "Saved"):
+            st.rerun()
+
+    if o.identity.is_valid(actor) and "change_governance" in o.identity.permissions_of(actor):
+        with st.expander("Change approval requirement (owner only, audited, before work starts)"):
+            cats = ["(none)"] + [c.value for c in ActionCategory]
+            cur = t.approval_category.value if t.approval_category else "(none)"
+            new_cat = st.selectbox("Requires approval for", cats, index=cats.index(cur), key="tk_gate_sel")
+            why = st.text_input("Reason", key="tk_gate_why")
+            if st.button("Apply approval requirement", key="tk_gate_apply"):
+                if run_action(lambda: o.tasks.set_approval_requirement(
+                        t.id, None if new_cat == "(none)" else ActionCategory(new_cat), actor, why),
+                        "Approval requirement changed"):
+                    st.rerun()
+
+    st.markdown("**Execution** (nothing runs automatically)")
+    e1, e2 = st.columns(2)
+    with e1:
+        prov = st.selectbox("Provider", [p["name"] for p in o.providers.list()], key="ex_prov")
+        if st.button("Schedule execution", key="ex_sched"):
+            if run_action(lambda: o.executions.schedule(t.id, prov, actor), "Execution scheduled"):
+                st.rerun()
+    with e2:
+        if execs:
+            ex = st.selectbox("Execution", execs, key="ex_sel", format_func=lambda e: f"#{e.id} {e.provider} [{e.status.value}]")
+            if st.button("Run", key="ex_run"):
+                if run_action(lambda: o.executions.run(ex.id, actor), "Run recorded"):
+                    st.rerun()
+            if ex.provider == "claude_assisted" and ex.status.value == "awaiting_human":
+                with st.expander("Brief to run in Claude Code"):
+                    st.code(ex.prompt)
+                out = st.text_area("Paste the output Claude produced (you attest it)", key="ex_out")
+                if st.button("Attest AI result", key="ex_attest"):
+                    if run_action(lambda: o.executions.attest_ai_result(ex.id, out, actor), "Attested"):
+                        st.rerun()
+            if ex.status.value == "executed" and not ex.verified:
+                vn = st.text_input("Verification note", key="ex_vnote")
+                if st.button("Verify result", key="ex_verify"):
+                    if run_action(lambda: o.executions.verify(ex.id, actor, vn), "Verified"):
+                        st.rerun()
+            if ex.output:
+                with st.expander("Output"):
+                    plain(ex.output)

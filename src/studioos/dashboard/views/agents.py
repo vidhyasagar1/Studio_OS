@@ -1,0 +1,47 @@
+import streamlit as st
+
+from ...core.models import AgentStatus
+from ..components.ui import badge, demo_notice, md_escape, need_actor, plain, run_action, table
+
+
+def render(o) -> None:
+    st.header("Agent Workforce")
+    st.caption("An agent is a registered role definition (mission, permissions, instructions). "
+               "It is not a running AI; work is executed through the Execution flow and attributed honestly.")
+    demo_notice(o)
+    agents = o.agents.list()
+    if not agents:
+        st.info("No agent definitions loaded. Check the agents directory in Settings.")
+    c1, c2 = st.columns(2)
+    dept = c1.selectbox("Department", ["All"] + sorted({a.department for a in agents}), key="ag_dept")
+    stat = c2.selectbox("Status", ["All", "active", "inactive"], key="ag_stat")
+    shown = [a for a in agents if (dept == "All" or a.department == dept)
+             and (stat == "All" or a.status.value == stat)]
+    table([{"id": a.id, "name": a.name, "department": a.department, "role": a.role,
+            "version": a.version, "status": a.status.value,
+            "open tasks": len([t for t in o.tasks.list_tasks(assignee=a.id)
+                               if t.status.value not in ("completed", "cancelled")])} for a in shown])
+    if not shown:
+        return
+    sel = st.selectbox("Agent", shown, format_func=lambda a: f"{a.name} ({a.id})", key="ag_sel")
+    st.subheader(md_escape(sel.name))
+    badge(sel.status.value)
+    st.markdown("**Mission:** " + md_escape(sel.mission, 600))
+    cols = st.columns(3)
+    cols[0].markdown("**Responsibilities**\n" + "\n".join(f"- {md_escape(x)}" for x in sel.responsibilities))
+    cols[1].markdown("**Required inputs**\n" + "\n".join(f"- {md_escape(x)}" for x in sel.required_inputs))
+    cols[2].markdown("**Expected outputs**\n" + "\n".join(f"- {md_escape(x)}" for x in sel.expected_outputs))
+    st.markdown("**Acceptance criteria**\n" + "\n".join(f"- {md_escape(x)}" for x in sel.acceptance_criteria))
+    st.markdown("**Permissions:** " + ", ".join(f"`{p}`" for p in sel.permissions))
+    st.caption("Agents can never hold purchase, publish, delete, release, protected-branch or approval permissions.")
+    with st.expander("Instructions"):
+        plain(sel.instructions)
+    actor = need_actor(o)
+    if actor:
+        if sel.status == AgentStatus.ACTIVE:
+            if st.button("Deactivate", key="ag_off"):
+                if run_action(lambda: o.agents.deactivate(sel.id, actor), f"{sel.id} deactivated"):
+                    st.rerun()
+        elif st.button("Activate", key="ag_on"):
+            if run_action(lambda: o.agents.activate(sel.id, actor), f"{sel.id} activated"):
+                st.rerun()

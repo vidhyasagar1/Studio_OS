@@ -1,0 +1,102 @@
+id: RPG_GAME_PRODUCTION
+name: RPG Game Production
+version: 1.0.0
+description: >-
+  Planning-oriented production pipeline for a Unity RPG/adventure game (PC/Steam), from research
+  to release preparation. Generates tasks only; nothing external or paid is triggered.
+max_retries: 2
+stages:
+  - id: research
+    name: Research
+    agent: research_agent
+    description: Research genre, market, competitors and technical references.
+    deliverables: [Research brief with sources]
+    acceptance_criteria: [Claims are sourced or marked as inference, Recommendation and confidence stated]
+    depends_on: []
+    priority: high
+  - id: game_concept
+    name: Game concept
+    agent: game_designer
+    description: Turn research into a one-page game concept with pillars and scope.
+    deliverables: [Game concept document]
+    acceptance_criteria: [Core fantasy and player loop are stated, Scope fits budget and team]
+    depends_on: [research]
+    priority: high
+  - id: creative_direction
+    name: Creative direction
+    agent: creative_director
+    description: Define vision, tone and creative pillars.
+    deliverables: [Vision document]
+    acceptance_criteria: [Pillars are specific and testable, Original IP only]
+    depends_on: [game_concept]
+  - id: game_design
+    name: Game design
+    agent: game_designer
+    description: Design mechanics, progression, economy and balance.
+    deliverables: [Game design document, Balance sheets]
+    acceptance_criteria: [Each system has testable acceptance criteria, Tuning values exposed as data]
+    depends_on: [creative_direction]
+  - id: narrative_design
+    name: Narrative design
+    agent: narrative_designer
+    description: Write story structure, quests and character arcs.
+    deliverables: [Story outline, Quest specifications]
+    acceptance_criteria: [Quests have clear objectives, No contradiction with world canon]
+    depends_on: [creative_direction, game_design]
+  - id: worldbuilding
+    name: Worldbuilding
+    agent: worldbuilding_agent
+    description: Develop lore, geography and factions; keep canon consistent.
+    deliverables: [World bible]
+    acceptance_criteria: [Entries internally consistent, Contradictions flagged]
+    depends_on: [creative_direction, narrative_design]
+  - id: technical_design
+    name: Technical design
+    agent: technical_director
+    description: Define Unity 2022.3 LTS architecture, standards and performance budgets.
+    deliverables: [Technical design document, Technical risk register]
+    acceptance_criteria: [Trade-offs recorded, Performance budgets are measurable]
+    depends_on: [game_design]
+    priority: high
+  - id: unity_planning
+    name: Unity planning
+    agent: unity_programmer
+    description: Plan implementation work, project structure and test strategy in Unity.
+    deliverables: [Implementation plan, Unity project structure proposal]
+    acceptance_criteria: [Work broken into reviewable tasks, Test approach defined]
+    depends_on: [technical_design]
+  - id: art_planning
+    name: Art production planning
+    agent: art_director
+    description: Define art style, asset specifications and production plan.
+    deliverables: [Art bible, Asset specifications]
+    acceptance_criteria: [Style guide concrete enough to brief an artist, Asset specs include formats and budgets]
+    depends_on: [creative_direction, game_design]
+  - id: audio_planning
+    name: Audio planning
+    agent: audio_designer
+    description: Plan music, sound effects and audio implementation.
+    deliverables: [Audio design document, Cue list]
+    acceptance_criteria: [Licensing noted for every source, Cues map to game events]
+    depends_on: [creative_direction, game_design]
+  - id: qa_planning
+    name: QA planning
+    agent: qa_engineer
+    description: Plan testing strategy, test cases and release-readiness evidence.
+    deliverables: [Test plan, Release-readiness checklist]
+    acceptance_criteria: [Tests map to acceptance criteria, Evidence requirements defined]
+    depends_on: [game_design, technical_design]
+  - id: marketing_preparation
+    name: Marketing preparation
+    agent: marketing_agent
+    description: Draft Steam page copy, trailer brief and community plan. Drafts only; nothing is published.
+    deliverables: [Steam page draft, Campaign calendar]
+    acceptance_criteria: [Claims match the actual game, No external publishing]
+    depends_on: [creative_direction, game_design]
+  - id: release_preparation
+    name: Release preparation
+    agent: release_manager
+    description: Prepare release checklist, versioning and Steam depot readiness. Does not release.
+    deliverables: [Release checklist, Changelog template]
+    acceptance_criteria: [Checklist items cite evidence, Production release requires human approval]
+    depends_on: [unity_planning, qa_planning, marketing_preparation]
