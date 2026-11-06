@@ -192,3 +192,22 @@ def test_audit_integrity_panel_needs_confirmation_and_exports_a_verifiable_ancho
     assert any("signature" in e.value for e in at.error)
     at.button(key="sa_verify").click().run()
     assert not at.exception
+
+
+def test_transition_panel_shows_inventory_and_recommendations_and_applies_the_selection(tmp_path):
+    d = tmp_path / "wp4"
+    d.mkdir()
+    seed = SEED + '\nlp = [p for p in o.tasks.list_projects() if p.name == "Open Legacy"][0]\no.tasks.create_task(lp.id, "Old work", acceptance_criteria=["x"], actor=o.people.operator)\n'
+    at = make(d, "security_access", actor="owner", seed=seed).run()
+    assert not at.exception
+    text = " ".join(m.value for m in at.markdown) + " " + " ".join(c.value for c in at.caption)
+    assert "Inventory:" in text and "lose access" in text
+    keep = at.multiselect(key="sa_tr_keep")
+    keep.select("Alice Approver").run()
+    at.checkbox(key="sa_tr_ok").check().run()
+    at.button(key="sa_tr_go").click().run()
+    assert not at.exception
+    c = db(d)
+    assert c.execute("SELECT access_mode FROM projects WHERE name='Open Legacy'").fetchone()[0] == "members"
+    roles = {r[0]: r[1] for r in c.execute("SELECT operator, role FROM project_members")}
+    assert roles.get("Alice Approver") == "reviewer" and roles.get("Vidhya") == "owner"

@@ -47,19 +47,29 @@ def _project_access(o, principal, admin: bool) -> None:
 
 
 def _transition(o, principal, open_rows) -> None:
-    """Controlled open -> members transition: report first, then an explicit confirmation."""
+    """Controlled open -> members transition: inventory, impact and recommendations first, then an explicit confirmation."""
     if not open_rows:
         return
     with st.expander(f"Legacy open projects ({len(open_rows)}): move to members-only"):
         chosen = st.selectbox("Open project", [r["project_id"] for r in open_rows], key="sa_tr_proj",
                               format_func=lambda i: md_escape(next(r["name"] for r in open_rows if r["project_id"] == i), 60))
         rep = o.access.transition_report(chosen)
-        st.markdown(f"Operators who would **lose access**: {md_escape(', '.join(rep['would_lose_access']) or 'none', 300)}")
-        st.caption("You become the project owner. Add the people who must keep access on the Projects page afterwards, or "
-                   "pre-assign them with the Python API (`transition_to_members(..., members={...})`).")
+        inv = rep["inventory"]
+        st.caption(f"Inventory: {inv['tasks']} tasks ({inv['open_tasks']} open), {inv['memory_entries']} memory entries, "
+                   f"{inv['workflow_runs']} workflow runs, {inv['audit_events']} audit events. All of it is preserved; only who may "
+                   f"act changes. Agents with work here: {md_escape(', '.join(rep['agents_with_open_tasks']) or 'none', 200)}.")
+        table([{"operator": md_escape(r["operator"], 60), "global role": r["global_role"], "recorded actions here": r["activity_events"],
+                "recommended project role": r["recommended_role"], "why": md_escape(r["reason"], 120)}
+               for r in rep["recommendations"]], "No operators.")
+        names = [r["operator"] for r in rep["recommendations"] if r["already_member"] is None]
+        default = [r["operator"] for r in rep["recommendations"] if r["activity_events"] and r["already_member"] is None]
+        keep = st.multiselect("Operators who keep access (with their recommended role)", names, default=default, key="sa_tr_keep")
+        lose = [n for n in rep["would_lose_access"] if n not in keep and n.lower() != principal.id.lower()]
+        st.markdown(f"Operators who will **lose access**: {md_escape(', '.join(lose) or 'none', 300)}  (you become the project owner)")
         sure = st.checkbox("I understand that everyone else loses access", key="sa_tr_ok")
+        plan = {r["operator"]: r["recommended_role"] for r in rep["recommendations"] if r["operator"] in keep}
         if st.button("Switch to members-only", key="sa_tr_go", disabled=not sure):
-            if run_action(lambda: o.access.transition_to_members(chosen, principal, confirm=True), "Project is now members-only"):
+            if run_action(lambda: o.access.transition_to_members(chosen, principal, plan, confirm=True), "Project is now members-only"):
                 st.rerun()
 
 

@@ -285,6 +285,29 @@ class ProjectAccess:
         return [{"project_id": r["id"], "name": r["name"]} for r in self.conn.execute(
             "SELECT id, name FROM projects WHERE access_mode='open' ORDER BY id")]
 
+    def recommend_members(self, project_id: int) -> list[dict]:
+        """Suggested project roles for a legacy project (advice only; nothing is applied). The recommendation starts from the global
+        role (studio owner -> admin, approver -> reviewer, operator -> operator, viewer -> viewer) and demotes an operator with no
+        recorded activity in THIS project to viewer, so access is not handed out wholesale."""
+        out = []
+        for o in self.identity.list_operators():
+            if not o.active:
+                continue
+            events = self.conn.execute("SELECT COUNT(*) FROM audit_log WHERE project_id=? AND LOWER(actor)=LOWER(?)",
+                                       (project_id, o.name)).fetchone()[0]
+            if o.role == "owner":
+                role, why = "admin", "studio owner (membership administration is separate; admin lets them manage this project)"
+            elif o.role == "approver":
+                role, why = "reviewer", "approver: reviews and approves"
+            elif o.role == "operator":
+                role, why = ("operator", f"{events} recorded action(s) in this project") if events else \
+                    ("viewer", "operator with no recorded activity in this project: read-only unless you promote them")
+            else:
+                role, why = "viewer", "viewer"
+            out.append({"operator": o.name, "global_role": o.role, "activity_events": events,
+                        "recommended_role": role, "reason": why, "already_member": self.role_of(project_id, o.name)})
+        return sorted(out, key=lambda r: (-r["activity_events"], r["operator"].lower()))
+
     def transition_report(self, project_id: int) -> dict:
         """What switching a project from 'open' to 'members' would do (read-only): who keeps access, who loses it."""
         mode = self.access_mode(project_id)
@@ -294,7 +317,17 @@ class ProjectAccess:
         agents = [r[0] for r in self.conn.execute(
             "SELECT DISTINCT assignee_agent_id FROM tasks WHERE project_id=? AND assignee_agent_id IS NOT NULL "
             "AND archived_at IS NULL AND status NOT IN ('completed','cancelled')", (project_id,))]
+        task_rows = self.conn.execute(
+            "SELECT assignee_agent_id, COUNT(*) c, SUM(status NOT IN ('completed','cancelled')) o FROM tasks WHERE project_id=? "
+            "AND archived_at IS NULL GROUP BY assignee_agent_id", (project_id,)).fetchall()
+        count = lambda sql: self.conn.execute(sql, (project_id,)).fetchone()[0]       # noqa: E731
         return {"project_id": project_id, "name": name, "mode": mode,
+                "inventory": {"tasks": sum(r["c"] for r in task_rows), "open_tasks": sum(r["o"] or 0 for r in task_rows),
+                              "tasks_by_agent": {r["assignee_agent_id"] or "(unassigned)": r["c"] for r in task_rows},
+                              "memory_entries": count("SELECT COUNT(*) FROM memory_entries WHERE project_id=?"),
+                              "workflow_runs": count("SELECT COUNT(*) FROM workflow_runs WHERE project_id=?"),
+                              "audit_events": count("SELECT COUNT(*) FROM audit_log WHERE project_id=?")},
+                "recommendations": self.recommend_members(project_id),
                 "members": {o.name: members[o.name.lower()] for o in operators if o.name.lower() in members},
                 "would_lose_access": sorted(o.name for o in operators if o.name.lower() not in members),
                 "studio_owners_without_membership": sorted(o.name for o in operators
@@ -320,15 +353,23 @@ class ProjectAccess:
             self._active_operator(operator)
         if not confirm:
             return {**report, "applied": False, "proposed_members": plan}
-        with transaction(self.conn):
-            for operator, role in plan.items():
-                if self.role_of(project_id, operator) is None:
-                    self.add_member(project_id, operator, role, p)
-            self.set_access_mode(project_id, "members", p)
+        try:
+            with transaction(self.conn):
+                for operator, role in plan.items():
+                    if self.role_of(project_id, operator) is None:
+                        self.add_member(project_id, operator, role, p)
+                self.set_access_mode(project_id, "members", p)
+                if self.audit:
+                    self.audit.log(p, "project.transition_to_members", "project", str(project_id), category="governance",
+                                   project_id=project_id, details={"members_added": sorted(plan),
+                                                                   "lost_access": report["would_lose_access"]})
+        except Exception as e:
+            # everything above rolled back; the failed attempt itself is recorded (and the project stays open)
             if self.audit:
-                self.audit.log(p, "project.transition_to_members", "project", str(project_id), category="governance",
-                               project_id=project_id, details={"members_added": sorted(plan),
-                                                               "lost_access": report["would_lose_access"]})
+                self.audit.log(p, "project.transition_failed", "project", str(project_id), category="governance",
+                               project_id=project_id, result="failure",
+                               details={"error": type(e).__name__, "reason": str(e)[:200], "planned_members": sorted(plan)})
+            raise
         return {**self.transition_report(project_id), "applied": True, "proposed_members": plan}
 
     def set_access_mode(self, project_id: int, mode: str, principal) -> str:
