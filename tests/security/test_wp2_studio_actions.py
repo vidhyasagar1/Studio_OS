@@ -38,6 +38,10 @@ def cases(o):
                                     everyone - {"operator", "approver", "owner", "system-registry"}, "operator"),
         "agent.lifecycle.runtime_move": (lambda who: lc.transition("qa_engineer", A.BUSY, who),
                                          {"viewer", "agent", "name-string", "none"}, "system-scheduler"),
+        "audit.verify": (lambda who: o.audit.verify_integrity_as(who),
+                         {"operator", "approver", "viewer", "agent", "name-string", "none"}, "owner"),
+        "audit.checkpoint": (lambda who: o.audit.create_checkpoint(who), everyone - {"owner"}, "owner"),
+        "audit.export": (lambda who: o.audit.export_anchor(who), everyone - {"owner"}, "owner"),
         "settings.log_level": (lambda who: o.set_log_level("INFO", who),
                                {"viewer", "agent", "system-scheduler", "system-workflow", "system-registry", "name-string", "none"},
                                "operator"),
@@ -82,6 +86,7 @@ def test_agents_are_refused_every_studio_action_and_system_principals_only_their
     assert STUDIO_ACTIONS["workflow.register_definitions"].system_components == ("workflow",)
     assert STUDIO_ACTIONS["agent.lifecycle.restore"].system_components == ("registry",)
     assert all(s.system_components is None for k, s in STUDIO_ACTIONS.items() if k.startswith(("operator.", "settings.")))
+    assert STUDIO_ACTIONS["audit.checkpoint"].system_components == ("audit", "backup")
 
 
 def test_authorized_callers_succeed_and_allowed_decisions_are_audited(orch):

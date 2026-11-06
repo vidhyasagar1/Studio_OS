@@ -25,8 +25,8 @@ def conn():
 
 def test_migrations_apply_and_track_version(conn):
     assert migrations.pending(conn) == []
-    assert migrations.current_version(conn) == migrations.latest_version() == 16
-    assert len(migrations.applied_versions(conn)) == 16
+    assert migrations.current_version(conn) == migrations.latest_version() == 17
+    assert len(migrations.applied_versions(conn)) == 17
     assert migrations.migrate(conn) == []   # idempotent
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert {"agents", "tasks", "approvals", "budget_entries", "audit_log", "memory_entries",
@@ -85,7 +85,7 @@ def test_unique_ids_and_utc_timestamps(conn):
 
 
 def test_audit_log_is_append_only(conn):
-    conn.execute("INSERT INTO audit_log (at,actor,actor_type,category,action) VALUES ('t','a','user','c','x')")
+    conn.execute("INSERT INTO audit_log (at,actor,actor_type,category,action,row_hash) VALUES ('t','a','user','c','x','h')")
     with pytest.raises(sqlite3.DatabaseError, match="append-only"):
         conn.execute("UPDATE audit_log SET action='y'")
     with pytest.raises(sqlite3.DatabaseError, match="append-only"):

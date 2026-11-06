@@ -57,18 +57,6 @@ def test_editing_deleting_or_injecting_a_row_is_detected_even_if_the_triggers_ar
     assert not r["ok"] and r["first_break"] == ids[4] and "gap" in r["reason"]
 
 
-def test_an_unhashed_row_appended_after_the_anchor_is_a_break_but_legacy_rows_are_only_counted(audit):
-    a, conn = audit
-    conn.execute("INSERT INTO audit_log (at,actor,actor_type,category,action) VALUES ('t','legacy','user','c','old')")
-    a.log("system:test", "test.first")
-    r = a.verify_chain()
-    assert r["ok"] and r["legacy_unchained"] == 1 and r["hashed"] == 1            # rows before the anchor are legacy, not breaks
-    conn.execute("DROP TRIGGER audit_log_no_update")
-    conn.execute("INSERT INTO audit_log (at,actor,actor_type,category,action) VALUES ('t','forged','user','c','injected')")
-    r = a.verify_chain()
-    assert not r["ok"] and "unhashed" in r["reason"]
-
-
 def test_correlation_ids_tie_events_of_one_action_together(audit):
     a, conn = audit
     a.log("system:test", "test.outside")

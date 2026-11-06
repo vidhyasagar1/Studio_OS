@@ -44,6 +44,9 @@ Every key has a negative test (`test_phase9_authorization.py`, `test_wp2_studio_
 | studio action | `operator.sessions` | global `manage_operators` | human; system: none; agents: never | `core/identity.py` |
 | studio action | `agent.lifecycle.restore` | global `operate` | human; system: system:registry; agents: never | `agents/lifecycle.py` |
 | studio action | `agent.lifecycle.runtime_move` | global `operate` | human; system: any component; agents: never | `agents/lifecycle.py` |
+| studio action | `audit.verify` | global `manage_operators` | human; system: any component; agents: never | `governance/audit_manager.py` |
+| studio action | `audit.checkpoint` | global `manage_operators` | human; system: system:audit/backup; agents: never | `governance/audit_manager.py` |
+| studio action | `audit.export` | global `manage_operators` | human; system: none; agents: never | `governance/audit_manager.py` |
 | studio action | `settings.log_level` | global `operate` | human; system: none; agents: never | `studio/orchestrator.py` |
 | studio action | `settings.demo_data` | global `operate` | human; system: none; agents: never | `studio/orchestrator.py` |
 | studio action | `workflow.register_definitions` | global `change_governance` | human; system: system:workflow; agents: never | `workflows/workflow_engine.py` |

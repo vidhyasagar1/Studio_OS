@@ -68,7 +68,7 @@ def test_project_access_and_governance_only_cover_projects_the_caller_may_view(o
 def test_system_health_reports_every_area_without_claiming_real_unity_validation(orch):
     h = orch.security.system_health(orch.people.viewer)                                   # any verified human may read health
     assert {"checks", "schema", "agents", "workflows", "executions", "unity", "backups", "audit_chain"} <= set(h)
-    assert h["schema"]["current"] == h["schema"]["latest"] == 16 and h["schema"]["applied"][-1] == "016_audit_query_indexes"
+    assert h["schema"]["current"] == h["schema"]["latest"] == 17 and h["schema"]["applied"][-1] == "017_audit_integrity"
     assert h["audit_chain"]["ok"] and any(c["name"] == "audit:chain" and c["ok"] for c in h["checks"])
     assert h["unity"]["execution_enabled"] is False and "MINIMAL probe project" in h["unity"]["validation"]
     assert "validated_with_real_unity" not in h["unity"]                              # no boolean claim the app cannot back
@@ -162,3 +162,33 @@ def test_open_project_transition_needs_confirmation_and_is_hidden_from_people_wh
     row = db(owner_dir).execute("SELECT access_mode FROM projects WHERE name='Open Legacy'").fetchone()
     assert row[0] == "members"
     assert db(owner_dir).execute("SELECT actor FROM audit_log WHERE action='project.transition_to_members'").fetchone()[0] == "Vidhya"
+
+
+def test_audit_integrity_panel_needs_confirmation_and_exports_a_verifiable_anchor(tmp_path):
+    import json as _json
+    d = tmp_path / "audit"
+    d.mkdir()
+    at = make(d, "security_access", actor="owner", seed=SEED).run()
+    assert not at.exception
+    assert next(b for b in at.button if b.key == "sa_cp_go").proto.disabled and next(b for b in at.button if b.key == "sa_anchor_go").proto.disabled
+    at.checkbox(key="sa_cp_ok").check().run()
+    at.button(key="sa_cp_go").click().run()
+    assert not at.exception
+    c = db(d)
+    assert c.execute("SELECT COUNT(*) FROM audit_checkpoints WHERE kind='manual'").fetchone()[0] == 1
+    assert c.execute("SELECT actor FROM audit_log WHERE action='audit.checkpoint_created'").fetchone()[0] == "Vidhya"
+    at.checkbox(key="sa_cp_ok").check().run()
+    at.button(key="sa_anchor_go").click().run()
+    assert not at.exception and c.execute("SELECT COUNT(*) FROM audit_log WHERE action='audit.anchor_exported'").fetchone()[0] == 1
+    anchor = at.session_state["sa_anchor"]
+    assert "hmac" in anchor and "studioos-audit-anchor/1" in anchor
+    at.text_area(key="sa_anchor_text").input(anchor).run()
+    at.button(key="sa_anchor_verify").click().run()
+    assert any("Anchor verified" in s.value for s in at.success)
+    bad = _json.loads(anchor)
+    bad["hashed_count"] += 1
+    at.text_area(key="sa_anchor_text").input(_json.dumps(bad)).run()
+    at.button(key="sa_anchor_verify").click().run()
+    assert any("signature" in e.value for e in at.error)
+    at.button(key="sa_verify").click().run()
+    assert not at.exception

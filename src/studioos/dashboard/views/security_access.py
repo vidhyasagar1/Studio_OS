@@ -3,6 +3,8 @@
 The page only decides what to show; every read and every action is authorized by the backend (`o.security`, `o.identity`).
 Destructive actions need an explicit confirmation box. The browser never supplies a role or identity: the signed principal is
 read from the verified session and re-verified on each call."""
+import json
+
 import streamlit as st
 
 from ...core.exceptions import StudioOSError
@@ -71,10 +73,47 @@ def _events(o, principal) -> None:
     limit = st.slider("Events", 10, 500, 100, key="sa_limit")
     table([{**e, "actor": md_escape(e["actor"], 60), "reason": md_escape(e["reason"], 160)}
            for e in o.security.security_events(principal, limit, only_denied)], "No matching security events.")
-    chain = o.audit.verify_chain()
-    (st.success if chain["ok"] else st.error)(
-        f"Audit chain: {'verified' if chain['ok'] else 'BROKEN at row ' + str(chain['first_break'])} "
-        f"({chain['hashed']} hashed rows, {chain['legacy_unchained']} legacy)")
+    _integrity(o, principal)
+
+
+def _integrity(o, principal) -> None:
+    """Audit integrity: chain + checkpoints + historical boundary, on-demand verification, checkpoints and exportable anchors."""
+    r = o.audit.verify_integrity()
+    (st.success if r["ok"] else st.error)(
+        f"Audit chain: {'verified' if r['ok'] else 'BROKEN at row ' + str(r['first_break']) + ': ' + md_escape(r['reason'], 160)} "
+        f"({r['hashed']} hashed rows, {r['legacy_unchained']} legacy, {r['checkpoints']['count']} checkpoints)")
+    b = r["boundary"]
+    if b and b["legacy_count"]:
+        st.caption(f"Historical boundary: the first {b['legacy_count']} events (ids up to {b['legacy_last_id']}) predate the hash chain; "
+                   "they are preserved unchanged and cannot be verified.")
+    if r["truncation_detected"]:
+        st.error("A checkpoint names events beyond the end of the log: the newest records were truncated.")
+    st.caption(md_escape(r["limits"], 200))
+    with st.expander("Audit checkpoints and anchors"):
+        sure = st.checkbox("I confirm", key="sa_cp_ok")
+        c = st.columns(3)
+        if c[0].button("Verify now", key="sa_verify"):
+            try:
+                st.session_state["sa_verify_result"] = o.audit.verify_integrity_as(principal)["ok"]
+            except StudioOSError as e:
+                st.error(md_escape(e, 300))
+        if "sa_verify_result" in st.session_state:
+            st.caption("Last on-demand verification: " + ("OK" if st.session_state["sa_verify_result"] else "FAILED"))
+        if c[1].button("Create checkpoint", key="sa_cp_go", disabled=not sure):
+            if run_action(lambda: o.audit.create_checkpoint(principal), "Checkpoint created"):
+                st.rerun()
+        if c[2].button("Export anchor", key="sa_anchor_go", disabled=not sure):
+            try:
+                st.session_state["sa_anchor"] = json.dumps(o.audit.export_anchor(principal), indent=1)
+            except StudioOSError as e:
+                st.error(md_escape(e, 300))
+        if "sa_anchor" in st.session_state:
+            st.download_button("Download anchor (JSON) - keep it OUTSIDE this machine", st.session_state["sa_anchor"],
+                               file_name="studioos_audit_anchor.json", mime="application/json", key="sa_anchor_dl")
+        text = st.text_area("Verify the database against a saved anchor (paste its JSON)", key="sa_anchor_text")
+        if st.button("Verify anchor", key="sa_anchor_verify", disabled=not text.strip()):
+            res = o.audit.verify_against_anchor(text)
+            (st.success if res["ok"] else st.error)("Anchor verified." if res["ok"] else md_escape(res["reason"], 300))
 
 
 def _operators(o, principal) -> None:

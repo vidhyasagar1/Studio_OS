@@ -53,7 +53,8 @@ def run_health_checks(settings: Settings, conn: Optional[sqlite3.Connection] = N
                 from ..governance.audit_manager import AuditManager
                 chain = AuditManager(conn).verify_chain()
                 checks.append(HealthCheck("audit:chain", chain["ok"], (
-                    f"{chain['hashed']} hashed rows, {chain['legacy_unchained']} legacy, head {chain['head'][:12] or 'none'}"
+                    f"{chain['hashed']} hashed rows, {chain['legacy_unchained']} legacy, "
+                    f"{chain.get('checkpoints', {}).get('count', 0)} checkpoints, head {chain['head'][:12] or 'none'}"
                     if chain["ok"] else f"BROKEN at row {chain['first_break']}: {chain['reason']}")))
             bad = conn.execute("PRAGMA foreign_key_check").fetchall()
             checks.append(HealthCheck("db:fk_consistency", not bad, f"{len(bad)} violation(s)"))

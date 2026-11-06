@@ -16,7 +16,7 @@ game studio. Package: `src/studioos/`. No Unity game code yet. Phase 1.1 = gover
 `workflows/` · `governance/` (approvals, budget ledger, audit, policy) · `memory/` (+ embeddings interface) · `providers/` ·
 `production/` (deliverables, quality, release, recovery) · `governance/project_access.py` · `providers/activation.py` · `integrations/{unity (registry, csharp, runner),git,steam}` ·
 `studio/` (orchestrator, scheduler, director, projects, insights, events, reports, CLI) ·
-`dashboard/{components,views}`. SQL: `database/migrations/` (001-016). Per-area docs: `docs/AGENT_WORKFORCE.md` etc.
+`dashboard/{components,views}`. SQL: `database/migrations/` (001-017). Per-area docs: `docs/AGENT_WORKFORCE.md` etc.
 Agent definitions: `agents/<id>/profile.yaml` + `instructions.md` (repo root, data not code).
 **Do not rename `dashboard/views` back to `pages`** (Streamlit legacy page discovery breaks the app).
 

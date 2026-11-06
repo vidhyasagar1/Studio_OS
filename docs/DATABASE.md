@@ -38,6 +38,7 @@ that a broken rebuild rolls back completely (`tests/unit/test_migrations_upgrade
 * **Memory:** `memory_entries`, `memory_versions`, `memory_verification_events`, `memory_conflicts`, `memory_fts`
   (+ FTS5's internal `memory_fts_*` shadow tables).
 * **Unity:** `unity_builds`, `unity_test_runs`, `unity_projects` (registry), `project_assets` (manifest), `unity_runs`.
+* **Audit integrity (017):** `audit_chain_boundary` (permanent record of where the hash chain starts; earlier rows are preserved, unhashed and unverifiable), `audit_checkpoints` (append-only head records with an HMAC whose key lives in `data/audit_anchor.key`, outside the database), and a trigger that refuses any audit row without a chain hash.
 * **Audit query indexes (016):** single-column indexes on `audit_log(actor|action|result|project_id)` (measured: queries sort by id, so these return rows in order without a temporary sort).
 * **Provider permissions (015):** `project_provider_permissions` (append-only history; an EXTERNAL provider needs an explicit per-project grant by a project admin, in addition to the owner-approved activation which still always refuses).
 * **Money guards (014):** insert triggers on `budget_entries`, `budget_reservations`, `budget_allocations`, `budget_category_limits` and `approvals.max_amount` refuse negative, over-10,000,000 or more-than-two-decimal amounts. Amounts stay `REAL` (SQLite has no decimal type) but the services compute only in exact integer minor units (`budget_manager.cents`).
@@ -46,7 +47,7 @@ that a broken rebuild rolls back completely (`tests/unit/test_migrations_upgrade
 * **Production (011):** `project_milestones`, `deliverables`, `deliverable_versions`, `deliverable_reviews`, `quality_gates`,
   `release_plans`, `task_failures`, `checkpoints`. Projects gained genre, platform, engine, production_stage, execution_mode.
 
-## Integrity enforced in the database (66 triggers)
+## Integrity enforced in the database (71 triggers)
 Append-only: audit log, ledger, allocations, rejections, category limits, memory versions, verification events, agent
 lifecycle/versions/messages, task comments, workflow definitions, scheduler decisions. Approvals: immutable request, final
 decision, decider guard, no deletes. Tasks: protected `approval_category`, valid `gate_approval_id`, gated tasks cannot start

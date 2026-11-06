@@ -18,7 +18,7 @@ from ..core.identity import IdentityService, Permission, Principal
 from ..core.models import Project
 from ..core.exceptions import ValidationFailed
 from ..governance.approval_manager import ApprovalManager
-from ..governance.audit_manager import AuditManager
+from ..governance.audit_manager import AuditManager, load_anchor_key
 from ..governance.budget_manager import BudgetManager
 from ..governance.project_access import ProjectAccess
 from ..governance.policy_manager import PolicyManager
@@ -54,7 +54,8 @@ class StudioOrchestrator:
         self.settings = settings or load_settings()
         self.events = EventManager()
         self.identity = IdentityService(conn, session_ttl_minutes=self.settings.session_ttl_minutes)
-        self.audit = AuditManager(conn, identity=self.identity)
+        self.audit = AuditManager(conn, identity=self.identity,
+                                  anchor_key=load_anchor_key(Path(self.settings.db_path).parent / "audit_anchor.key"))
         self.identity.audit = self.audit
         self.fs = FileAccessPolicy.from_settings(self.settings)
         self.agents = AgentRegistry(conn, self.settings.agents_dir, audit=self.audit, identity=self.identity)
@@ -71,6 +72,7 @@ class StudioOrchestrator:
         self.tasks.policy = self.policy
         self.approvals.policy = self.policy
         self.identity.policy = self.policy
+        self.audit.policy = self.policy
         self.agents.lifecycle.policy = self.policy
         self.budget = BudgetManager(conn, self.tasks.for_component("budget"), self.approvals, audit=self.audit, identity=self.identity,
                                     default_currency=self.settings.default_currency, policy=self.policy)
