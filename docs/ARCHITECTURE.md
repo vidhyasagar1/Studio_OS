@@ -20,7 +20,7 @@ Dashboard (Streamlit, sign-in)  /  CLI (studio/main.py, operator auth)
         core: config · database(transaction, backup) · migrations(FK-off mode) · models · identity       | external_api (DISABLED)
               fs_policy · permissions · exceptions · logging · health                                    | local_model (NOT_CONFIGURED)
                     |
-        SQLite (database/migrations/001..017, 71 triggers enforce key invariants, FTS5 memory index)
+        SQLite (database/migrations/001..018, 75 triggers enforce key invariants, FTS5 memory index)
 ```
 
 ## Trust boundary
@@ -50,7 +50,9 @@ in `SECURITY.md` section 7 (notably: code inside the process can read the signin
 * **dashboard/views/** ten navigation pages that call these services; no business rules in pages.
 See `FINAL_SYSTEM_ARCHITECTURE.md`.
 
-## Database (51 tables)
+## Database (53 tables)
+Money is stored as INTEGER minor units (`amount_minor`, `max_amount_minor`, `approved_budget_minor`); precision per currency lives in
+`currency_exponents` (mirrors `core/money.py`); `money_migration_log` records the migration-018 conversion totals.
 `agent_lifecycle_events`, `agent_messages`, `agent_versions`, `agents`, `approvals`, `audit_log`, `budget_allocations`,
 `budget_category_limits`, `budget_entries`, `budget_rejections`, `budget_reservations`, `executions`, `governance_unlock`,
 `memory_conflicts`, `memory_entries`, `memory_fts`, `memory_verification_events`, `memory_versions`, `operators`, `projects`,

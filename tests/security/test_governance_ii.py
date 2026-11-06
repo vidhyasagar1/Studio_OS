@@ -84,7 +84,7 @@ def test_approval_records_are_immutable_and_decisions_final(orch):
     c = orch.conn
     for col, val in (("subject", "other"), ("details", "x"), ("category", "purchase"), ("requested_by", "someone"),
                      ("risk", "low"), ("evidence", "[]"), ("expires_at", "2999-01-01"), ("required_permission", "x"),
-                     ("project_id", 1), ("max_amount", 1)):
+                     ("project_id", 1), ("max_amount_minor", 1)):
         with pytest.raises(sqlite3.DatabaseError, match="immutable"):
             c.execute(f"UPDATE approvals SET {col}=? WHERE id=?", (val, ap.id))
     decided = orch.approvals.decide(ap.id, False, orch.people.approver, "no")
@@ -182,7 +182,7 @@ def test_reservation_records_cannot_be_tampered_with(fin):
     o, p = fin
     r = o.budget.reserve(p.id, 100, "USD", BC.TESTING, "PO-T", spend_ap(o, p.id, 100), o.people.approver)
     c = o.conn
-    for col, val in (("amount", 1), ("category", "audio"), ("reference", "x"), ("approval_id", 1), ("project_id", 99)):
+    for col, val in (("amount_minor", 1), ("category", "audio"), ("reference", "x"), ("approval_id", 1), ("project_id", 99)):
         with pytest.raises(sqlite3.DatabaseError, match="cannot be altered"):
             c.execute(f"UPDATE budget_reservations SET {col}=? WHERE id=?", (val, r.id))
     with pytest.raises(sqlite3.DatabaseError, match="cannot be deleted"):
@@ -214,7 +214,7 @@ def test_category_limits_cap_spending_and_reservations(fin):
         o.budget.set_category_limit(p.id, BC.MARKETING, 250, o.people.approver)
     assert o.budget.set_category_limit(p.id, BC.MARKETING, 350, o.people.approver)["amount"] == 350.0
     with pytest.raises(sqlite3.DatabaseError, match="append-only"):
-        o.conn.execute("UPDATE budget_category_limits SET amount=1")
+        o.conn.execute("UPDATE budget_category_limits SET amount_minor=1")
     with pytest.raises(BudgetError, match="approved budget before setting"):
         o.budget.set_category_limit(o.tasks.create_project("none").id, BC.AUDIO, 1, o.people.approver)
 

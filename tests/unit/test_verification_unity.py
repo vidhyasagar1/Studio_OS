@@ -25,6 +25,7 @@ NEW_TABLES = ["project_milestones", "unity_projects", "project_assets", "unity_r
               "deliverable_versions", "deliverable_reviews", "quality_gates", "release_plans", "task_failures",
               "checkpoints"]
 NEW_COLUMNS = {"genre", "platform", "engine", "production_stage", "execution_mode", "access_mode"}   # added by 011, checked separately
+MONEY_COLUMNS = {"amount", "max_amount", "approved_budget", "amount_minor", "max_amount_minor", "approved_budget_minor"}   # converted by 018: see test_wp5
 SNAPSHOT_TABLES = ["operators", "projects", "agents", "approvals", "budget_allocations", "budget_entries", "tasks",
                    "memory_entries", "audit_log", "unity_builds", "unity_test_runs"]
 
@@ -32,7 +33,7 @@ SNAPSHOT_TABLES = ["operators", "projects", "agents", "approvals", "budget_alloc
 def snapshot(c, tables):
     out = {}
     for t in tables:
-        cols = [r[1] for r in c.execute(f"PRAGMA table_info({t})") if r[1] not in NEW_COLUMNS]
+        cols = [r[1] for r in c.execute(f"PRAGMA table_info({t})") if r[1] not in NEW_COLUMNS | MONEY_COLUMNS]
         out[t] = [tuple(r) for r in c.execute(f"SELECT {','.join(cols)} FROM {t} ORDER BY 1")]
     return out
 
@@ -41,8 +42,8 @@ def snapshot(c, tables):
 def test_011_applies_to_a_fresh_database_and_the_actual_version_is_12(tmp_path):
     c = init_db(tmp_path / "fresh.db")
     files = migrations.discover()
-    assert migrations.current_version(c) == migrations.latest_version() == len(files) == 17
-    assert [r[0] for r in c.execute("SELECT version FROM schema_migrations ORDER BY version")][-1] == "017_audit_integrity"
+    assert migrations.current_version(c) == migrations.latest_version() == len(files) == 18
+    assert [r[0] for r in c.execute("SELECT version FROM schema_migrations ORDER BY version")][-1] == "018_money_minor_units"
     tables = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert set(NEW_TABLES) <= tables
     assert c.execute("PRAGMA foreign_key_check").fetchall() == []
@@ -60,9 +61,9 @@ def test_011_upgrades_a_populated_database_keeping_every_record(v6, tmp_path):  
     before = snapshot(v6, SNAPSHOT_TABLES)
     counts_before = {t: len(rows) for t, rows in before.items()}
     assert all(n >= 1 for t, n in counts_before.items() if t in ("projects", "agents", "approvals", "tasks", "unity_builds"))
-    assert migrations.migrate(v6) == ["011_production", "012_project_access", "013_security_ops", "014_money_guards", "015_provider_permissions", "016_audit_query_indexes", "017_audit_integrity"]
+    assert migrations.migrate(v6) == ["011_production", "012_project_access", "013_security_ops", "014_money_guards", "015_provider_permissions", "016_audit_query_indexes", "017_audit_integrity", "018_money_minor_units"]
     assert snapshot(v6, SNAPSHOT_TABLES) == before                              # nothing changed or was lost
-    assert migrations.current_version(v6) == 17
+    assert migrations.current_version(v6) == 18
     row = v6.execute("SELECT genre,platform,engine,production_stage,execution_mode FROM projects").fetchone()
     assert tuple(row) == ("", "PC (Steam)", "Unity 2022.3 LTS", "research", "supervised")   # defaults for old rows
     assert v6.execute("SELECT access_mode FROM projects").fetchone()[0] == "open"           # 012: legacy projects stay open

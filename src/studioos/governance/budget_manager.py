@@ -18,13 +18,13 @@ Rules (enforced here AND by database triggers):
 from __future__ import annotations
 
 import sqlite3
-from decimal import Decimal, InvalidOperation
 from typing import Any, Optional
 
 from ..core.database import transaction, utcnow_iso
 from ..core.exceptions import (ApprovalRequired, BudgetError, ConfigurationError, PermissionDenied,
                                StudioOSError, ValidationFailed)
 from ..core.identity import Actor, Permission, Principal, actor_name
+from ..core.money import to_float, to_minor
 from ..core.models import (ALLOWED_CURRENCIES, ActionCategory, BudgetCategory, BudgetEntry, BudgetKind,
                            BudgetReservation, BudgetSummary)
 
@@ -38,38 +38,7 @@ CATEGORY_GATE = {
     _C.TESTING: ActionCategory.PURCHASE, _C.PUBLISHING: ActionCategory.PURCHASE,
     _C.INFRASTRUCTURE: ActionCategory.PURCHASE,
 }
-MAX_AMOUNT = 10_000_000.0
-_CENT = Decimal("0.01")
-
-
-def cents(amount: Any) -> int:
-    """Exact integer minor units of an amount that already passed `money()` (or was read from a guarded column).
-    All comparisons and sums in this module are done on these integers, never on floats."""
-    return int((Decimal(str(amount)) / _CENT).to_integral_value())
-
-
-def from_cents(value: int) -> float:
-    return float(Decimal(int(value)) * _CENT)
-
-
-_SUM_CENTS = "IFNULL(SUM(CAST(ROUND(amount * 100) AS INTEGER)), 0)"
-
-
-def money(amount: Any, *, allow_zero: bool = False) -> float:
-    """Validate a monetary amount: finite number, <= 2 decimals, within bounds."""
-    if isinstance(amount, bool) or not isinstance(amount, (int, float, Decimal, str)):
-        raise BudgetError("amount must be a number")
-    try:
-        d = Decimal(str(amount))
-    except InvalidOperation:
-        raise BudgetError("amount is not a valid number") from None
-    if not d.is_finite():
-        raise BudgetError("amount must be finite")
-    if d.as_tuple().exponent < -2:
-        raise BudgetError("amount may have at most 2 decimal places")
-    if d < 0 or (d == 0 and not allow_zero) or d > Decimal(str(MAX_AMOUNT)):
-        raise BudgetError(f"amount must be {'>= 0' if allow_zero else '> 0'} and <= {MAX_AMOUNT:,.0f}")
-    return float(d)
+_SUM_MINOR = "IFNULL(SUM(amount_minor), 0)"
 
 
 def currency_code(code: Any) -> str:
@@ -102,53 +71,70 @@ class BudgetManager:
             raise ConfigurationError("BudgetManager has no IdentityService; financial operations are disabled")
         return self.identity.require_human(principal, permission)
 
+    @staticmethod
+    def _minor(amount: Any, currency: str, *, allow_zero: bool = False) -> int:
+        """Boundary: an amount in MAJOR units becomes exact integer minor units (precision follows the currency)."""
+        try:
+            return to_minor(amount, currency, allow_zero=allow_zero)
+        except ValidationFailed as e:
+            raise BudgetError(str(e)) from None
+
+    def _currency_of(self, project_id: int) -> str:
+        alloc = self._allocation(project_id)
+        return alloc["currency"] if alloc else self.default_currency
+
+    @staticmethod
+    def _entry_from_row(r) -> BudgetEntry:
+        d = dict(r)
+        d["amount"] = to_float(d["amount_minor"], d["currency"])
+        return BudgetEntry(**d)
+
+    @staticmethod
+    def _reservation_from_row(r) -> BudgetReservation:
+        d = dict(r)
+        d["amount"] = to_float(d["amount_minor"], d["currency"])
+        return BudgetReservation(**d)
+
     def _allocation(self, project_id: int) -> Optional[sqlite3.Row]:
         return self.conn.execute(
             "SELECT * FROM budget_allocations WHERE project_id=? ORDER BY id DESC LIMIT 1", (project_id,)).fetchone()
 
     def _spent_c(self, project_id: int, category: Optional[str] = None) -> int:
-        q, a = f"SELECT {_SUM_CENTS} FROM budget_entries WHERE project_id=? AND kind='actual'", [project_id]
+        q, a = f"SELECT {_SUM_MINOR} FROM budget_entries WHERE project_id=? AND kind='actual'", [project_id]
         if category:
             q, a = q + " AND category=?", [*a, category]
         return int(self.conn.execute(q, a).fetchone()[0])
 
     def _reserved_c(self, project_id: int, category: Optional[str] = None, exclude: Optional[int] = None) -> int:
-        q, a = f"SELECT {_SUM_CENTS} FROM budget_reservations WHERE project_id=? AND status='active'", [project_id]
+        q, a = f"SELECT {_SUM_MINOR} FROM budget_reservations WHERE project_id=? AND status='active'", [project_id]
         if category:
             q, a = q + " AND category=?", [*a, category]
         if exclude:
             q, a = q + " AND id<>?", [*a, exclude]
         return int(self.conn.execute(q, a).fetchone()[0])
 
-    def _spent(self, project_id: int, category: Optional[str] = None) -> float:
-        return from_cents(self._spent_c(project_id, category))
-
-    def _reserved(self, project_id: int, category: Optional[str] = None, exclude: Optional[int] = None) -> float:
-        return from_cents(self._reserved_c(project_id, category, exclude))
-
     def _limit(self, project_id: int, category: str) -> Optional[sqlite3.Row]:
         return self.conn.execute(
             "SELECT * FROM budget_category_limits WHERE project_id=? AND category=? ORDER BY id DESC LIMIT 1",
             (project_id, category)).fetchone()
 
-    def _check_headroom(self, project_id: int, cat: BudgetCategory, amount: float, currency: str,
+    def _check_headroom(self, project_id: int, cat: BudgetCategory, want: int, currency: str,
                         exclude_reservation: Optional[int] = None) -> sqlite3.Row:
         alloc = self._allocation(project_id)
         if alloc is None:
             raise BudgetError("no approved budget allocation: a human must approve a budget first")
         if currency != alloc["currency"]:
             raise BudgetError(f"project budget is in {alloc['currency']}, not {currency}")
-        want = cents(amount)
         committed = self._spent_c(project_id) + self._reserved_c(project_id, exclude=exclude_reservation)
-        if committed + want > cents(alloc["amount"]):
-            raise BudgetError(f"{amount:.2f} would exceed the approved budget "
-                              f"({from_cents(max(cents(alloc['amount']) - committed, 0)):.2f} {currency} still available)")
+        if committed + want > alloc["amount_minor"]:
+            raise BudgetError(f"{to_float(want, currency)} would exceed the approved budget "
+                              f"({to_float(max(alloc['amount_minor'] - committed, 0), currency)} {currency} still available)")
         lim = self._limit(project_id, cat.value)
         if lim is not None:
             used = self._spent_c(project_id, cat.value) + self._reserved_c(project_id, cat.value, exclude=exclude_reservation)
-            if used + want > cents(lim["amount"]):
-                raise BudgetError(f"{amount:.2f} would exceed the {cat.value} category limit "
-                                  f"({from_cents(max(cents(lim['amount']) - used, 0)):.2f} {currency} left)")
+            if used + want > lim["amount_minor"]:
+                raise BudgetError(f"{to_float(want, currency)} would exceed the {cat.value} category limit "
+                                  f"({to_float(max(lim['amount_minor'] - used, 0), currency)} {currency} left)")
         return alloc
 
     # ----------------------------------------------------------- allocations
@@ -157,15 +143,16 @@ class BudgetManager:
                             approval_id: Optional[int] = None) -> BudgetSummary:
         """First allocation: needs approve_budget. A REVISION also needs an approved, scoped budget_change approval."""
         who = self._human(principal, Permission.APPROVE_BUDGET)
-        amount = money(amount, allow_zero=True)
         self.tasks.get_project(project_id)
         current = self._allocation(project_id)
         cur = currency_code(currency or (current["currency"] if current else self.default_currency))
+        amount_minor = self._minor(amount, cur, allow_zero=True)
         if current and cur != current["currency"] and self.entries(project_id):
             raise BudgetError(f"project already has records in {current['currency']}; currency cannot change")
         committed = self._spent_c(project_id) + self._reserved_c(project_id)
-        if cents(amount) < committed:
-            raise BudgetError(f"approved budget {amount} is below actual spend plus reservations {from_cents(committed)}")
+        if amount_minor < committed:
+            raise BudgetError(f"approved budget {to_float(amount_minor, cur)} is below actual spend plus reservations "
+                              f"{to_float(committed, cur)}")
         if self.policy:
             self.policy.enforce("budget", "change", principal=who, project_id=project_id,
                                 resource=f"project:{project_id}", attrs={"revision": current is not None,
@@ -173,46 +160,52 @@ class BudgetManager:
         with transaction(self.conn):
             if current is not None:
                 self.approvals.consume(approval_id, ActionCategory.BUDGET_CHANGE, project_id=project_id,
-                                       amount=amount, currency=cur)
+                                       amount_minor=amount_minor, currency=cur)
             self.conn.execute(
-                "INSERT INTO budget_allocations (project_id,amount,currency,approved_by,note,created_at) VALUES (?,?,?,?,?,?)",
-                (project_id, amount, cur, who.id, note, utcnow_iso()))
-            self.conn.execute("UPDATE projects SET approved_budget=? WHERE id=?", (amount, project_id))
-            self._audit(who, "budget.approved" if current is None else "budget.revised", project_id, amount=amount,
-                        currency=cur, previous=current["amount"] if current else None, note=note, approval_id=approval_id)
+                "INSERT INTO budget_allocations (project_id,amount_minor,currency,approved_by,note,created_at) VALUES (?,?,?,?,?,?)",
+                (project_id, amount_minor, cur, who.id, note, utcnow_iso()))
+            self.conn.execute("UPDATE projects SET approved_budget_minor=? WHERE id=?", (amount_minor, project_id))
+            self._audit(who, "budget.approved" if current is None else "budget.revised", project_id,
+                        amount=to_float(amount_minor, cur), amount_minor=amount_minor, currency=cur,
+                        previous=to_float(current["amount_minor"], current["currency"]) if current else None, note=note,
+                        approval_id=approval_id)
         return self.summary(project_id)
 
     def allocations(self, project_id: int) -> list[dict]:
-        return [dict(r) for r in self.conn.execute(
+        return [dict(r) | {"amount": to_float(r["amount_minor"], r["currency"])} for r in self.conn.execute(
             "SELECT * FROM budget_allocations WHERE project_id=? ORDER BY id", (project_id,))]
 
     def set_category_limit(self, project_id: int, category: BudgetCategory, amount: float, principal: Principal,
                            note: str = "") -> dict:
         """Cap spending (actual + reserved) in one category. The sum of limits cannot exceed the approved budget."""
         who = self._human(principal, Permission.APPROVE_BUDGET)
-        cat, amount = category_of(category), money(amount, allow_zero=True)
+        cat = category_of(category)
         alloc = self._allocation(project_id)
         if alloc is None:
             raise BudgetError("set an approved budget before setting category limits")
+        cur = alloc["currency"]
+        amount_minor = self._minor(amount, cur, allow_zero=True)
         used = self._spent_c(project_id, cat.value) + self._reserved_c(project_id, cat.value)
-        if cents(amount) < used:
-            raise BudgetError(f"limit {amount} is below what the category already uses ({from_cents(used)})")
-        others = sum(cents(r[0]) for r in self.conn.execute(
-            """SELECT amount FROM budget_category_limits l WHERE project_id=? AND category<>?
+        if amount_minor < used:
+            raise BudgetError(f"limit {to_float(amount_minor, cur)} is below what the category already uses ({to_float(used, cur)})")
+        others = sum(r[0] for r in self.conn.execute(
+            """SELECT amount_minor FROM budget_category_limits l WHERE project_id=? AND category<>?
                AND id=(SELECT MAX(id) FROM budget_category_limits WHERE project_id=l.project_id AND category=l.category)""",
             (project_id, cat.value)))
-        if others + cents(amount) > cents(alloc["amount"]):
+        if others + amount_minor > alloc["amount_minor"]:
             raise BudgetError("category limits would add up to more than the approved budget")
         with transaction(self.conn):
             self.conn.execute(
-                "INSERT INTO budget_category_limits (project_id,category,amount,currency,set_by,note,created_at) VALUES (?,?,?,?,?,?,?)",
-                (project_id, cat.value, amount, alloc["currency"], who.id, note, utcnow_iso()))
-            self._audit(who, "budget.category_limit_set", project_id, category=cat.value, amount=amount)
-        return dict(self._limit(project_id, cat.value))
+                "INSERT INTO budget_category_limits (project_id,category,amount_minor,currency,set_by,note,created_at) VALUES (?,?,?,?,?,?,?)",
+                (project_id, cat.value, amount_minor, cur, who.id, note, utcnow_iso()))
+            self._audit(who, "budget.category_limit_set", project_id, category=cat.value, amount=to_float(amount_minor, cur),
+                        amount_minor=amount_minor)
+        row = dict(self._limit(project_id, cat.value))
+        return row | {"amount": to_float(row["amount_minor"], row["currency"])}
 
     def category_limits(self, project_id: int) -> dict[str, float]:
-        return {r["category"]: r["amount"] for r in self.conn.execute(
-            """SELECT category, amount FROM budget_category_limits l WHERE project_id=?
+        return {r["category"]: to_float(r["amount_minor"], r["currency"]) for r in self.conn.execute(
+            """SELECT category, amount_minor, currency FROM budget_category_limits l WHERE project_id=?
                AND id=(SELECT MAX(id) FROM budget_category_limits WHERE project_id=l.project_id AND category=l.category)""",
             (project_id,))}
 
@@ -221,21 +214,21 @@ class BudgetManager:
                     description: str = "", task_id: Optional[int] = None, actor: Actor = "human",
                     currency: Optional[str] = None) -> BudgetEntry:
         """A PROPOSED cost. It confers no authority and is never counted against the available budget."""
-        amount = money(amount)
         self.tasks.get_project(project_id)
         if task_id is not None:
             self.tasks.get_task(task_id)
         alloc = self._allocation(project_id)
         cur = currency_code(currency or (alloc["currency"] if alloc else self.default_currency))
+        amount_minor = self._minor(amount, cur)
         if alloc and cur != alloc["currency"]:
             raise BudgetError(f"project budget is in {alloc['currency']}")
         with transaction(self.conn):
             c = self.conn.execute(
-                """INSERT INTO budget_entries (project_id,task_id,kind,category,amount,currency,description,
+                """INSERT INTO budget_entries (project_id,task_id,kind,category,amount_minor,currency,description,
                    recorded_by,created_at) VALUES (?,?,?,?,?,?,?,?,?)""",
-                (project_id, task_id, BudgetKind.PLANNED.value, category_of(category).value, amount, cur,
+                (project_id, task_id, BudgetKind.PLANNED.value, category_of(category).value, amount_minor, cur,
                  description, actor_name(actor), utcnow_iso()))
-            self._audit(actor, "budget.planned", project_id, amount=amount, currency=cur,
+            self._audit(actor, "budget.planned", project_id, amount=to_float(amount_minor, cur), currency=cur,
                         category=category_of(category).value)
         return self.entry(c.lastrowid)
 
@@ -256,22 +249,25 @@ class BudgetManager:
         if self.policy:
             self.policy.enforce("spending", "reserve", principal=who, project_id=project_id,
                                 resource=f"project:{project_id}")
-        amount, cur, cat = money(amount), currency_code(currency), category_of(category)
+        cur, cat = currency_code(currency), category_of(category)
+        amount_minor = self._minor(amount, cur)
         reference = reference.strip() if isinstance(reference, str) else ""
         if not reference or len(reference) > 120:
             raise BudgetError("a reference (max 120 chars) is required")
         self.tasks.get_project(project_id)
         with transaction(self.conn):
-            self._check_headroom(project_id, cat, amount, cur)
+            self._check_headroom(project_id, cat, amount_minor, cur)
             if self.conn.execute("SELECT 1 FROM budget_reservations WHERE project_id=? AND reference=?",
                                  (project_id, reference)).fetchone():
                 raise BudgetError(f"duplicate reservation: reference '{reference}' already used")
-            self.approvals.consume(approval_id, CATEGORY_GATE[cat], project_id=project_id, amount=amount, currency=cur)
+            self.approvals.consume(approval_id, CATEGORY_GATE[cat], project_id=project_id, amount_minor=amount_minor,
+                                   currency=cur)
             c = self.conn.execute(
-                """INSERT INTO budget_reservations (project_id,category,amount,currency,reference,approval_id,reserved_by,
+                """INSERT INTO budget_reservations (project_id,category,amount_minor,currency,reference,approval_id,reserved_by,
                    note,created_at) VALUES (?,?,?,?,?,?,?,?,?)""",
-                (project_id, cat.value, amount, cur, reference, approval_id, who.id, note, utcnow_iso()))
-            self._audit(who, "budget.reserved", project_id, amount=amount, currency=cur, category=cat.value,
+                (project_id, cat.value, amount_minor, cur, reference, approval_id, who.id, note, utcnow_iso()))
+            self._audit(who, "budget.reserved", project_id, amount=to_float(amount_minor, cur), amount_minor=amount_minor,
+                        currency=cur, category=cat.value,
                         reference=reference, approval_id=approval_id)
         return self.reservation(c.lastrowid)
 
@@ -292,7 +288,7 @@ class BudgetManager:
         row = self.conn.execute("SELECT * FROM budget_reservations WHERE id=?", (reservation_id,)).fetchone()
         if row is None:
             raise BudgetError(f"reservation {reservation_id} not found")
-        return BudgetReservation(**dict(row))
+        return self._reservation_from_row(row)
 
     def reservations(self, project_id: int, status: Optional[str] = None) -> list[BudgetReservation]:
         q, a = "SELECT id FROM budget_reservations WHERE project_id=?", [project_id]
@@ -322,8 +318,8 @@ class BudgetManager:
         if self.policy:
             self.policy.enforce("spending", "record", principal=who, project_id=project_id,
                                 resource=f"project:{project_id}")
-        amount = money(amount)
         cur, cat = currency_code(currency), category_of(category)
+        amount_minor = self._minor(amount, cur)
         reference = (reference or "").strip() if isinstance(reference, str) else ""
         if not reference or len(reference) > 120:
             raise BudgetError("a reference (invoice/receipt id, max 120 chars) is required")
@@ -340,42 +336,45 @@ class BudgetManager:
                     raise BudgetError("reservation does not belong to this project or is not active")
                 if res.category != cat or res.currency != cur:
                     raise BudgetError("reservation category/currency does not match the expenditure")
-                if cents(amount) > cents(res.amount):
-                    raise BudgetError(f"expenditure {amount} exceeds the reservation ({res.amount})")
+                res_minor = self.conn.execute("SELECT amount_minor FROM budget_reservations WHERE id=?",
+                                              (reservation_id,)).fetchone()[0]
+                if amount_minor > res_minor:
+                    raise BudgetError(f"expenditure {to_float(amount_minor, cur)} exceeds the reservation ({res.amount})")
                 if not self.approvals.is_valid_gate(res.approval_id, CATEGORY_GATE[cat]):
                     raise ApprovalRequired(f"the approval behind reservation {reservation_id} was revoked")
                 approval_used = res.approval_id
             else:
                 approval_used = approval_id
-            self._check_headroom(project_id, cat, amount, cur, exclude_reservation=reservation_id)
+            self._check_headroom(project_id, cat, amount_minor, cur, exclude_reservation=reservation_id)
             if self.conn.execute("SELECT 1 FROM budget_entries WHERE project_id=? AND kind='actual' AND reference=?",
                                  (project_id, reference)).fetchone():
                 raise BudgetError(f"duplicate expenditure: reference '{reference}' is already recorded")
             if res is None:
-                self.approvals.consume(approval_id, CATEGORY_GATE[cat], project_id=project_id, amount=amount, currency=cur)
+                self.approvals.consume(approval_id, CATEGORY_GATE[cat], project_id=project_id, amount_minor=amount_minor,
+                                       currency=cur)
             c = self.conn.execute(
-                """INSERT INTO budget_entries (project_id,task_id,kind,category,amount,currency,reference,
+                """INSERT INTO budget_entries (project_id,task_id,kind,category,amount_minor,currency,reference,
                    description,approval_id,reservation_id,recorded_by,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (project_id, task_id, BudgetKind.ACTUAL.value, cat.value, amount, cur, reference, description,
+                (project_id, task_id, BudgetKind.ACTUAL.value, cat.value, amount_minor, cur, reference, description,
                  approval_used, reservation_id, who.id, utcnow_iso()))
             if res is not None:
                 self.conn.execute("UPDATE budget_reservations SET status='consumed', closed_at=?, closed_by=? WHERE id=?",
                                   (utcnow_iso(), who.id, reservation_id))
-            self._audit(who, "budget.actual_recorded", project_id, amount=amount, currency=cur, category=cat.value,
+            self._audit(who, "budget.actual_recorded", project_id, amount=to_float(amount_minor, cur),
+                        amount_minor=amount_minor, currency=cur, category=cat.value,
                         reference=reference, approval_id=approval_used, reservation_id=reservation_id)
         return self.entry(c.lastrowid)
 
     def _record_rejection(self, project_id, amount, currency, category, reference, principal, reason: str) -> None:
         def num(v):
-            try:
-                return float(v)
-            except (TypeError, ValueError):
+            if v is None or isinstance(v, bool):
                 return None
+            return str(v)[:40]
         attempted_by = actor_name(principal) if isinstance(principal, (str, Principal)) else "unknown"
         try:
             with transaction(self.conn):
                 self.conn.execute(
-                    """INSERT INTO budget_rejections (project_id,amount,currency,category,reference,reason,
+                    """INSERT INTO budget_rejections (project_id,attempted_amount,currency,category,reference,reason,
                        attempted_by,at) VALUES (?,?,?,?,?,?,?,?)""",
                     (project_id if isinstance(project_id, int) else None, num(amount),
                      str(currency)[:8] if currency is not None else None,
@@ -417,30 +416,35 @@ class BudgetManager:
 
     # ------------------------------------------------------------------ reads
     def entry(self, entry_id: int) -> BudgetEntry:
-        return BudgetEntry(**dict(self.conn.execute("SELECT * FROM budget_entries WHERE id=?", (entry_id,)).fetchone()))
+        return self._entry_from_row(self.conn.execute("SELECT * FROM budget_entries WHERE id=?", (entry_id,)).fetchone())
 
     def entries(self, project_id: int) -> list[BudgetEntry]:
-        return [BudgetEntry(**dict(r)) for r in self.conn.execute(
+        return [self._entry_from_row(r) for r in self.conn.execute(
             "SELECT * FROM budget_entries WHERE project_id=? ORDER BY id", (project_id,))]
 
     def summary(self, project_id: int) -> BudgetSummary:
         self.tasks.get_project(project_id)
         alloc = self._allocation(project_id)
+        cur = alloc["currency"] if alloc else self.default_currency
+
+        def f(minor):
+            return to_float(minor, cur)
         totals = {r["kind"]: int(r["t"]) for r in self.conn.execute(
-            f"SELECT kind, {_SUM_CENTS} AS t FROM budget_entries WHERE project_id=? GROUP BY kind", (project_id,))}
-        by_cat = {r["category"]: from_cents(r["t"]) for r in self.conn.execute(
-            f"SELECT category, {_SUM_CENTS} AS t FROM budget_entries WHERE project_id=? AND kind='actual' "
+            f"SELECT kind, {_SUM_MINOR} AS t FROM budget_entries WHERE project_id=? GROUP BY kind", (project_id,))}
+        by_cat = {r["category"]: f(r["t"]) for r in self.conn.execute(
+            f"SELECT category, {_SUM_MINOR} AS t FROM budget_entries WHERE project_id=? AND kind='actual' "
             "GROUP BY category", (project_id,))}
         actual_c, planned_c = totals.get("actual", 0), totals.get("planned", 0)
         reserved_c = self._reserved_c(project_id)
-        approved_c = cents(alloc["amount"]) if alloc else None
-        allocated_c = sum(cents(v) for v in self.category_limits(project_id).values())
+        approved_c = alloc["amount_minor"] if alloc else None
+        allocated_c = int(self.conn.execute("SELECT IFNULL(SUM(amount_minor),0) FROM budget_category_limits WHERE project_id=?",
+                                            (project_id,)).fetchone()[0])
         return BudgetSummary(
             project_id=project_id, currency=alloc["currency"] if alloc else None,
-            approved=None if approved_c is None else from_cents(approved_c), reserved=from_cents(reserved_c),
-            available=None if approved_c is None else from_cents(approved_c - actual_c - reserved_c),
-            allocated=from_cents(allocated_c), planned=from_cents(planned_c), actual=from_cents(actual_c),
-            remaining=None if approved_c is None else from_cents(approved_c - actual_c),
+            approved=None if approved_c is None else f(approved_c), reserved=f(reserved_c),
+            available=None if approved_c is None else f(approved_c - actual_c - reserved_c),
+            allocated=f(allocated_c), planned=f(planned_c), actual=f(actual_c),
+            remaining=None if approved_c is None else f(approved_c - actual_c),
             by_category=by_cat, over_budget=approved_c is not None and actual_c > approved_c,
             planned_exceeds_approved=approved_c is not None and planned_c > approved_c)
 
@@ -451,12 +455,14 @@ class BudgetManager:
         cats = set(limits) | {e.category.value for e in self.entries(project_id)} | \
             {r.category.value for r in self.reservations(project_id)}
         rows = {}
+        cur = self._currency_of(project_id)
         for c in sorted(cats):
-            planned = from_cents(self.conn.execute(
-                f"SELECT {_SUM_CENTS} FROM budget_entries WHERE project_id=? AND kind='planned' AND category=?",
-                (project_id, c)).fetchone()[0])
-            rows[c] = {"limit": limits.get(c), "planned": planned, "reserved": self._reserved(project_id, c),
-                       "actual": self._spent(project_id, c)}
+            planned = to_float(self.conn.execute(
+                f"SELECT {_SUM_MINOR} FROM budget_entries WHERE project_id=? AND kind='planned' AND category=?",
+                (project_id, c)).fetchone()[0], cur)
+            rows[c] = {"limit": limits.get(c), "planned": planned,
+                       "reserved": to_float(self._reserved_c(project_id, c), cur),
+                       "actual": to_float(self._spent_c(project_id, c), cur)}
         return {"project_id": project_id, "currency": s.currency, "approved": s.approved, "allocated_to_categories": s.allocated,
                 "planned": s.planned, "reserved": s.reserved, "actual": s.actual, "remaining": s.remaining,
                 "available": s.available, "over_budget": s.over_budget, "categories": rows,

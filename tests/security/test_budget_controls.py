@@ -201,7 +201,7 @@ def test_rejected_attempts_are_recorded_with_audit(fin):
     with pytest.raises(PermissionDenied):
         o.budget.add_actual(p.id, 10, "USD", BC.ASSET, "evil", None, "agent:asset_creator")
     rows = o.budget.rejections(p.id)
-    assert [(r["amount"], r["reference"]) for r in rows] == [(500.0, "big"), (10.0, "evil")]
+    assert [(r["attempted_amount"], r["reference"]) for r in rows] == [("500", "big"), ("10", "evil")]
     assert "exceed" in rows[0]["reason"] and rows[1]["attempted_by"] == "agent:asset_creator"
     aud = o.audit.query(action_prefix="budget.expenditure_rejected")
     assert len(aud) == 2 and ledger(o, p.id) == []
@@ -267,19 +267,19 @@ def test_database_blocks_direct_tampering(fin):
     e = actual(o, p.id, 10, "keep", spend_approval(o, p.id, 10))
     c = o.conn
     with pytest.raises(sqlite3.DatabaseError, match="append-only"):
-        c.execute("UPDATE budget_entries SET amount=0.01 WHERE id=?", (e.id,))
+        c.execute("UPDATE budget_entries SET amount_minor=1 WHERE id=?", (e.id,))
     with pytest.raises(sqlite3.DatabaseError, match="append-only"):
         c.execute("DELETE FROM budget_entries WHERE id=?", (e.id,))
     with pytest.raises(sqlite3.DatabaseError, match="allocation"):
-        c.execute("UPDATE projects SET approved_budget=1000000 WHERE id=?", (p.id,))
+        c.execute("UPDATE projects SET approved_budget_minor=100000000 WHERE id=?", (p.id,))
     with pytest.raises(sqlite3.DatabaseError, match="append-only"):
-        c.execute("UPDATE budget_allocations SET amount=1000000")
+        c.execute("UPDATE budget_allocations SET amount_minor=100000000")
     with pytest.raises(sqlite3.DatabaseError, match="append-only"):
         c.execute("DELETE FROM budget_allocations")
-    for sql in ("INSERT INTO budget_entries (project_id,kind,amount,created_at) VALUES (?,'actual',50,'t')",
-                "INSERT INTO budget_entries (project_id,kind,amount,approval_id,reference,created_at) "
+    for sql in ("INSERT INTO budget_entries (project_id,kind,amount_minor,created_at) VALUES (?,'actual',5000,'t')",
+                "INSERT INTO budget_entries (project_id,kind,amount_minor,approval_id,reference,created_at) "
                 "VALUES (?,'actual',0,1,'r','t')",
-                "INSERT INTO budget_entries (project_id,kind,amount,approval_id,created_at) VALUES (?,'actual',5,1,'t')"):
+                "INSERT INTO budget_entries (project_id,kind,amount_minor,approval_id,created_at) VALUES (?,'actual',500,1,'t')"):
         with pytest.raises(sqlite3.DatabaseError, match="actual expenditure needs"):
             c.execute(sql, (p.id,))
     assert o.budget.summary(p.id).actual == 10.0 and o.budget.summary(p.id).approved == 100.0

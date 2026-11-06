@@ -50,17 +50,17 @@ def v6(tmp_path):
 def test_upgrade_preserves_data_and_foreign_keys(v6):
     applied = migrations.migrate(v6)
     assert applied == ["007_workforce", "008_orchestration", "009_governance_ii", "010_memory_ii", "011_production",
-                       "012_project_access", "013_security_ops", "014_money_guards", "015_provider_permissions", "016_audit_query_indexes", "017_audit_integrity"]
-    assert migrations.current_version(v6) == migrations.latest_version() == 17
+                       "012_project_access", "013_security_ops", "014_money_guards", "015_provider_permissions", "016_audit_query_indexes", "017_audit_integrity", "018_money_minor_units"]
+    assert migrations.current_version(v6) == migrations.latest_version() == 18
     assert v6.execute("PRAGMA foreign_key_check").fetchall() == []
     assert v6.execute("PRAGMA foreign_keys").fetchone()[0] == 1              # re-enabled after the rebuild
     assert v6.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     ap = v6.execute("SELECT * FROM approvals WHERE id=1").fetchone()
-    assert (ap["status"], ap["decided_by"], ap["consumed"], ap["max_amount"], ap["risk"]) == (
-        "approved", "Alice Approver", 1, 50.0, "medium")
+    assert (ap["status"], ap["decided_by"], ap["consumed"], ap["max_amount_minor"], ap["risk"]) == (
+        "approved", "Alice Approver", 1, 5000, "medium")
     assert v6.execute("SELECT risk FROM approvals WHERE id=2").fetchone()[0] == "critical"
     e = v6.execute("SELECT * FROM budget_entries").fetchone()
-    assert (e["amount"], e["reference"], e["approval_id"], e["reservation_id"]) == (20.0, "INV-1", 1, None)
+    assert (e["amount_minor"], e["reference"], e["approval_id"], e["reservation_id"]) == (2000, "INV-1", 1, None)
     assert v6.execute("SELECT lifecycle_state FROM agents").fetchone()[0] == "ready"
     assert v6.execute("SELECT trust, verification_status FROM memory_entries ORDER BY id").fetchall()[0][:] == ("human", "human_reviewed")
     assert v6.execute("SELECT verification_status FROM memory_entries WHERE id=2").fetchone()[0] == "agent_generated"
@@ -70,9 +70,9 @@ def test_upgrade_preserves_data_and_foreign_keys(v6):
 def test_triggers_survive_the_rebuild(v6):
     migrations.migrate(v6)
     for sql, msg in (
-        ("UPDATE budget_entries SET amount=1", "append-only"),
+        ("UPDATE budget_entries SET amount_minor=1", "append-only"),
         ("DELETE FROM budget_entries", "append-only"),
-        ("INSERT INTO budget_entries (project_id,kind,amount,created_at) VALUES (1,'actual',5,'t')", "needs a positive"),
+        ("INSERT INTO budget_entries (project_id,kind,amount_minor,created_at) VALUES (1,'actual',500,'t')", "needs a positive"),
         ("UPDATE approvals SET subject='changed' WHERE id=1", "immutable"),
         ("UPDATE approvals SET status='rejected' WHERE id=1", "final"),
         ("UPDATE approvals SET decided_by='Mallory' WHERE id=1", "recorded decision"),
@@ -93,7 +93,7 @@ def test_new_categories_are_now_allowed_by_the_schema(v6):
     migrations.migrate(v6)
     v6.execute("INSERT INTO approvals (category,subject,requested_by,created_at,expires_at) "
                "VALUES ('external_api_activation','enable','agent:z','t','2999')")
-    v6.execute("INSERT INTO budget_entries (project_id,kind,category,amount,created_at) VALUES (1,'planned','ai_services',5,'t')")
+    v6.execute("INSERT INTO budget_entries (project_id,kind,category,amount_minor,created_at) VALUES (1,'planned','ai_services',500,'t')")
 
 
 def test_failed_rebuild_rolls_back_completely_and_restores_foreign_keys(v6, tmp_path):

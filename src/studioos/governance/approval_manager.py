@@ -15,6 +15,7 @@ from ..core.database import transaction, utcnow
 from ..core.exceptions import (ApprovalRequired, ConfigurationError, NotFoundError, ValidationFailed)
 from ..core.exceptions import PermissionDenied
 from ..core.identity import ROLE_PERMISSIONS, Actor, Permission, Principal, actor_name
+from ..core.money import from_minor, to_float, to_minor
 from ..core.models import (ALLOWED_CURRENCIES, CATEGORY_RISK, EVIDENCE_REQUIRED, ActionCategory, Approval,
                            ApprovalStatus, RiskLevel)
 
@@ -26,9 +27,9 @@ SCOPED_CATEGORIES = SPEND_CATEGORIES | {ActionCategory.BUDGET_CHANGE}
 # Labels of NON-human requesters (an agent or a system component). They carry no authority, so an unverified label is acceptable;
 # a human requester must be a verified Principal.
 _NON_HUMAN_LABEL = re.compile(r"(agent|system):[A-Za-z0-9_.-]{1,64}")
-def _cents(value) -> int:
-    """Exact integer minor units (no float epsilon): scoped approvals compare amounts as integers."""
-    return int((Decimal(str(value)) / Decimal("0.01")).to_integral_value())
+def _minor(value, currency: str) -> int:
+    """Exact integer minor units (precision follows the currency); refuses anything with too many decimals."""
+    return to_minor(value, currency)
 
 
 _RISK_ORDER = {RiskLevel.LOW: 0, RiskLevel.MEDIUM: 1, RiskLevel.HIGH: 2, RiskLevel.CRITICAL: 3}
@@ -89,10 +90,9 @@ class ApprovalManager:
         if cat in SCOPED_CATEGORIES:
             if project_id is None or max_amount is None or currency is None:
                 raise ValidationFailed("spend and budget-change approvals need project_id, max_amount and currency")
-            if not isinstance(max_amount, (int, float)) or not (0 < max_amount <= MAX_AMOUNT) or max_amount != max_amount:
-                raise ValidationFailed(f"max_amount must be > 0 and <= {MAX_AMOUNT}")
             if currency not in ALLOWED_CURRENCIES:
                 raise ValidationFailed(f"currency must be one of {sorted(ALLOWED_CURRENCIES)}")
+            _minor(max_amount, currency)                # validates type, range (<= MAX_AMOUNT) and decimals for the currency
             if self.conn.execute("SELECT 1 FROM projects WHERE id=?", (project_id,)).fetchone() is None:
                 raise NotFoundError(f"project {project_id} not found")
         elif max_amount is not None or currency is not None:
@@ -109,15 +109,16 @@ class ApprovalManager:
         if project_id is not None and isinstance(requested_by, Principal) and self.policy is not None:
             self.policy.authorize("approval.request", requested_by, project_id, resource="approval")
         level = RiskLevel(risk) if risk is not None else CATEGORY_RISK[cat.value]
-        needs = ("change_governance" if cat in SCOPED_CATEGORIES and max_amount is not None
-                 and max_amount > self.owner_spend_threshold else "approve_requests")
+        max_minor = _minor(max_amount, currency) if cat in SCOPED_CATEGORIES else None
+        needs = ("change_governance" if max_minor is not None
+                 and from_minor(max_minor, currency) > Decimal(str(self.owner_spend_threshold)) else "approve_requests")
         expires = (self.clock() + timedelta(hours=ttl_hours or self.default_ttl_hours)).isoformat(timespec="seconds")
         with transaction(self.conn):
             cur = self.conn.execute(
                 """INSERT INTO approvals (category,subject,details,task_id,requested_by,created_at,expires_at,
-                   project_id,max_amount,currency,risk,evidence,required_permission) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   project_id,max_amount_minor,currency,risk,evidence,required_permission) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (cat.value, subject.strip(), details, task_id, actor_name(requested_by).strip(), self._now(),
-                 expires, project_id, max_amount, currency, level.value, json.dumps(list(evidence or [])), needs))
+                 expires, project_id, max_minor, currency, level.value, json.dumps(list(evidence or [])), needs))
             self._audit(requested_by, "approval.requested", cur.lastrowid, category=cat.value, subject=subject,
                         max_amount=max_amount, currency=currency, risk=level.value, required_permission=needs)
         return self.get(cur.lastrowid)
@@ -130,6 +131,8 @@ class ApprovalManager:
         d = dict(r)
         d["consumed"] = bool(d["consumed"])
         d["evidence"] = json.loads(d.get("evidence") or "[]")
+        if d.get("max_amount_minor") is not None:
+            d["max_amount"] = to_float(d["max_amount_minor"], d["currency"] or "USD")
         return Approval(**d)
 
     def list(self, status: Optional[ApprovalStatus] = None) -> list[Approval]:
@@ -229,8 +232,8 @@ class ApprovalManager:
         return ap.category == category and ap.status == ApprovalStatus.APPROVED and not ap.revoked
 
     def consume(self, approval_id: Optional[int], category: ActionCategory, project_id: Optional[int] = None,
-                amount: Optional[float] = None, currency: Optional[str] = None) -> Approval:
-        """Validate and use up an approval (single use). Scope checks apply when given."""
+                amount_minor: Optional[int] = None, currency: Optional[str] = None) -> Approval:
+        """Validate and use up an approval (single use). Scope checks apply when given; amounts are integer minor units."""
         if approval_id is None:
             raise ApprovalRequired(f"human approval required for '{category.value}'")
         try:
@@ -247,10 +250,10 @@ class ApprovalManager:
             raise ApprovalRequired(f"approval {approval_id} has expired")
         if project_id is not None and ap.project_id is not None and ap.project_id != project_id:
             raise ApprovalRequired(f"approval {approval_id} is for a different project")
-        if amount is not None:
-            if ap.max_amount is None or _cents(amount) > _cents(ap.max_amount):
-                raise ApprovalRequired(f"amount {amount} exceeds what approval {approval_id} authorizes "
-                                       f"({ap.max_amount})")
+        if amount_minor is not None:
+            if ap.max_amount_minor is None or amount_minor > ap.max_amount_minor:
+                raise ApprovalRequired(f"amount {to_float(amount_minor, currency or ap.currency or 'USD')} exceeds what "
+                                       f"approval {approval_id} authorizes ({ap.max_amount})")
             if currency is not None and ap.currency != currency:
                 raise ApprovalRequired(f"approval {approval_id} is in {ap.currency}, not {currency}")
         with transaction(self.conn):

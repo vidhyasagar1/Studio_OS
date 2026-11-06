@@ -7,7 +7,7 @@ from typing import Any, Optional
 from pydantic import BaseModel, Field
 
 
-ALLOWED_CURRENCIES = frozenset({"USD", "EUR", "GBP", "CAD", "AUD", "JPY", "CHF", "SEK"})
+ALLOWED_CURRENCIES = frozenset({"USD", "EUR", "GBP", "CAD", "AUD", "JPY", "CHF", "SEK", "KWD"})   # must equal core.money.EXPONENTS
 
 
 # --------------------------------------------------------------------- enums
@@ -160,7 +160,8 @@ class Project(BaseModel):
     name: str
     description: str = ""
     status: str = "active"
-    approved_budget: Optional[float] = None
+    approved_budget: Optional[float] = None             # major units, derived from approved_budget_minor (display only)
+    approved_budget_minor: Optional[int] = None
     unity_path: Optional[str] = None
     is_demo: bool = False
     created_at: str = ""
@@ -215,7 +216,8 @@ class Approval(BaseModel):
     decision_note: str = ""
     consumed: bool = False
     project_id: Optional[int] = None
-    max_amount: Optional[float] = None
+    max_amount: Optional[float] = None                  # major units, derived from max_amount_minor (display only)
+    max_amount_minor: Optional[int] = None              # authoritative: exact integer minor units
     currency: Optional[str] = None
     revoked_at: Optional[str] = None
     revoked_by: Optional[str] = None
@@ -238,7 +240,8 @@ class BudgetEntry(BaseModel):
     task_id: Optional[int] = None
     kind: BudgetKind
     category: BudgetCategory = BudgetCategory.OTHER
-    amount: float = Field(ge=0)
+    amount: float = Field(ge=0)                         # major units, derived from amount_minor (display only)
+    amount_minor: int = Field(default=0, ge=0)
     currency: str = "USD"
     reference: Optional[str] = None
     recorded_by: str = ""
@@ -253,6 +256,7 @@ class BudgetReservation(BaseModel):
     project_id: int
     category: BudgetCategory
     amount: float
+    amount_minor: int = 0
     currency: str
     status: str = "active"
     reference: str = ""

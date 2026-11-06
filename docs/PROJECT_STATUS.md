@@ -30,7 +30,7 @@ not grant (NTFS junction variants ran). **Coverage: not measured** (`pytest-cov`
 | 8 Autonomous Studio | PARTIALLY COMPLETE (rule-based Director, no real AI) |
 | 9 Security, governance and operational readiness | PARTIALLY COMPLETE (see `PHASE_9_IMPLEMENTATION_REPORT.md`; remaining items listed below) |
 
-Schema version 17, 51 tables, 66 triggers, 14 agents.
+Schema version 18, 53 tables, 75 triggers, 14 agents.
 
 ## Verified by actually running
 - Full suite (above) and the real-browser suite; populated schema-5 and schema-6 databases upgrade to 16 with data preserved.

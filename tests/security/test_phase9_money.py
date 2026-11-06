@@ -7,7 +7,8 @@ import pytest
 
 from studioos.core.exceptions import ApprovalRequired, BudgetError
 from studioos.core.models import ActionCategory as AC, BudgetCategory as BC
-from studioos.governance.budget_manager import cents, from_cents, money
+from studioos.core.exceptions import ValidationFailed
+from studioos.core.money import from_minor, to_float, to_minor
 from tests.security.test_budget_controls import spend_approval
 
 
@@ -25,9 +26,11 @@ def reserve(o, pid, amount, ref, cat=BC.ASSET):
 
 # ------------------------------------------------------------------ exact arithmetic
 def test_minor_unit_helpers_are_exact():
-    assert cents(0.1) == 10 and cents(0.30000000000000004 - 0.00000000000000004) == 30 and cents("1234567.89") == 123456789
-    assert cents(Decimal("0.07")) == 7 and from_cents(7) == 0.07 and from_cents(cents(9999999.99)) == 9999999.99
-    assert sum(cents(0.1) for _ in range(1000)) == 10_000                       # 1000 x 0.10 = 100.00; floats would drift
+    usd = lambda v: to_minor(v, "USD")
+    assert usd(0.1) == 10 and usd("1234567.89") == 123456789
+    assert usd(Decimal("0.07")) == 7 and to_float(7, "USD") == 0.07 and to_float(usd(9999999.99), "USD") == 9999999.99
+    assert from_minor(7, "USD") == Decimal("0.07")
+    assert sum(usd(0.1) for _ in range(1000)) == 10_000                         # 1000 x 0.10 = 100.00; floats would drift
     acc = 0.0
     for _ in range(1000):
         acc += 0.1
@@ -88,40 +91,40 @@ def test_scoped_approvals_compare_amounts_exactly(orch):
 # ------------------------------------------------------------------ validation of inputs
 @pytest.mark.parametrize("bad", [-1, 0, -0.01, 10_000_000.01, 1.005, 0.001, float("nan"), float("inf"), True, None, [1], "abc", "1e400"])
 def test_invalid_amounts_are_refused(bad):
-    with pytest.raises(BudgetError):
-        money(bad)
+    with pytest.raises(ValidationFailed):
+        to_minor(bad, "USD")
 
 
 def test_no_payment_processing_exists_and_the_ledger_is_immutable(fin):
     o, p = fin
     assert not hasattr(o.budget, "pay") and not hasattr(o.budget, "mark_paid")
     reserve(o, p.id, 1, "imm1")
-    for sql in ("UPDATE budget_reservations SET amount=9999", "DELETE FROM budget_reservations",
-                "UPDATE budget_allocations SET amount=1", "DELETE FROM budget_allocations"):
+    for sql in ("UPDATE budget_reservations SET amount_minor=9999", "DELETE FROM budget_reservations",
+                "UPDATE budget_allocations SET amount_minor=1", "DELETE FROM budget_allocations"):
         with pytest.raises(sqlite3.DatabaseError):
             o.conn.execute(sql)
 
 
 # ------------------------------------------------------------------ database guards (direct writes)
-@pytest.mark.parametrize("amount", [-1, 0.001, 0.123, 10_000_000.01, 1e12])
+@pytest.mark.parametrize("amount", [-1, 0.5, 12.5, 10_000_000_001, 10**12, "abc"])         # minor units: whole, 0..10,000,000,000
 def test_the_database_refuses_malformed_money_even_without_the_service(fin, amount):
     o, p = fin
     now = "2026-01-01T00:00:00+00:00"
     with pytest.raises(sqlite3.DatabaseError):
-        o.conn.execute("INSERT INTO budget_entries (project_id,kind,category,amount,currency,reference,description,recorded_by,created_at) "
+        o.conn.execute("INSERT INTO budget_entries (project_id,kind,category,amount_minor,currency,reference,description,recorded_by,created_at) "
                        "VALUES (?,?,?,?,?,?,?,?,?)", (p.id, "planned", "asset", amount, "USD", "", "", "x", now))
     with pytest.raises(sqlite3.DatabaseError):
-        o.conn.execute("INSERT INTO budget_allocations (project_id,amount,currency,approved_by,note,created_at) VALUES (?,?,?,?,?,?)",
+        o.conn.execute("INSERT INTO budget_allocations (project_id,amount_minor,currency,approved_by,note,created_at) VALUES (?,?,?,?,?,?)",
                        (p.id, amount, "USD", "x", "", now))
     with pytest.raises(sqlite3.DatabaseError):
-        o.conn.execute("INSERT INTO budget_category_limits (project_id,category,amount,currency,set_by,note,created_at) "
+        o.conn.execute("INSERT INTO budget_category_limits (project_id,category,amount_minor,currency,set_by,note,created_at) "
                        "VALUES (?,?,?,?,?,?,?)", (p.id, "asset", amount, "USD", "x", "", now))
 
 
-def test_clean_two_decimal_amounts_pass_the_database_guard(fin):
+def test_whole_minor_amounts_pass_the_database_guard(fin):
     o, p = fin
-    o.conn.execute("INSERT INTO budget_entries (project_id,kind,category,amount,currency,reference,description,recorded_by,created_at) "
-                   "VALUES (?,?,?,?,?,?,?,?,?)", (p.id, "planned", "asset", 0.1 + 0.2 - 0.2, "USD", "", "", "x", "2026-01-01T00:00:00+00:00"))
+    o.conn.execute("INSERT INTO budget_entries (project_id,kind,category,amount_minor,currency,reference,description,recorded_by,created_at) "
+                   "VALUES (?,?,?,?,?,?,?,?,?)", (p.id, "planned", "asset", 10, "USD", "", "", "x", "2026-01-01T00:00:00+00:00"))
     assert o.budget.summary(p.id).planned == 0.1
 
 

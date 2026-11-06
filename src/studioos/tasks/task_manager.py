@@ -10,6 +10,7 @@ from ..core.infrastructure import InfrastructureView
 from ..core.exceptions import (ApprovalRequired, ConfigurationError, InvalidTransition,
                                NotFoundError, PermissionDenied, ValidationFailed)
 from ..core.identity import Actor, Permission, Principal, PrincipalType, actor_name
+from ..core.money import to_float
 from ..core.models import TaskComment, TaskDeliverable
 from ..core.models import (ActionCategory, AgentStatus, Project, Task, TaskHistoryEntry,
                            TaskPriority, TaskStatus, TERMINAL_STATUSES)
@@ -74,6 +75,10 @@ class TaskManager:
             raise NotFoundError(f"project {project_id} not found")
         d = dict(r)
         d["is_demo"] = bool(d["is_demo"])
+        if d.get("approved_budget_minor") is not None:
+            alloc = self.conn.execute("SELECT currency FROM budget_allocations WHERE project_id=? ORDER BY id DESC LIMIT 1",
+                                      (project_id,)).fetchone()
+            d["approved_budget"] = to_float(d["approved_budget_minor"], alloc["currency"] if alloc else "USD")
         return Project(**d)
 
     def list_projects(self) -> list[Project]:
