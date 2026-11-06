@@ -70,6 +70,8 @@ class StudioOrchestrator:
         self.tasks.access = self.access
         self.tasks.policy = self.policy
         self.approvals.policy = self.policy
+        self.identity.policy = self.policy
+        self.agents.lifecycle.policy = self.policy
         self.budget = BudgetManager(conn, self.tasks.for_component("budget"), self.approvals, audit=self.audit, identity=self.identity,
                                     default_currency=self.settings.default_currency, policy=self.policy)
         self.memory = MemoryManager(conn, audit=self.audit, agents=self.agents, identity=self.identity,
@@ -145,7 +147,7 @@ class StudioOrchestrator:
             self.agents.load_directory(self.settings.agents_dir)
         self.workflow_registry.agent_registry = self.agents
         self.workflow_registry.load_directory()
-        self.workflows.register_definitions()
+        self.workflows.register_definitions(self.identity.issue_system("workflow"))
 
     def recover_after_restart(self) -> dict:
         """Idempotent start-up recovery: free agents stuck BUSY, re-sync persisted workflow runs, and report what a
@@ -157,7 +159,7 @@ class StudioOrchestrator:
 
     # ------------------------------------------------------------- operations
     def set_log_level(self, level: str, actor) -> str:
-        actor = self.identity.require_human(actor, Permission.OPERATE)   # configuration needs a verified human
+        actor = self.policy.authorize_studio("settings.log_level", actor)   # configuration needs a verified human
         level = level.upper()
         if level not in {"DEBUG", "INFO", "WARNING", "ERROR"}:
             raise ValidationFailed(f"invalid log level '{level}'")
@@ -187,7 +189,7 @@ class StudioOrchestrator:
     def seed_demo(self, actor: Principal) -> Project:
         """Create a clearly-labelled demo project with a planning-only workflow. Idempotent.
         Requires a verified human operator."""
-        actor = self.identity.require_human(actor, Permission.OPERATE)
+        actor = self.policy.authorize_studio("settings.demo_data", actor)
         for p in self.tasks.list_projects():
             if p.name == DEMO_PROJECT_NAME:
                 return p

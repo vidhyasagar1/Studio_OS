@@ -36,6 +36,8 @@ REGISTRY_PRINCIPAL = "system:registry"      # only the identity service can mint
 
 
 class LifecycleManager:
+    policy = None            # PolicyManager, injected by the orchestrator
+
     def __init__(self, conn: sqlite3.Connection, audit=None, identity=None):
         self.conn, self.audit, self.identity = conn, audit, identity
 
@@ -62,7 +64,11 @@ class LifecycleManager:
     # -------------------------------------------------------------- authority
     def _authorize(self, frm: Optional[A], to: A, actor: Actor) -> None:
         if to in RESTRICTIVE:
-            return                                           # restricting is always allowed
+            return                                           # restricting is always allowed (stopping an agent is open by design)
+        if self.policy is not None:                          # central decision: studio action table
+            key = "agent.lifecycle.runtime_move" if (frm, to) in RUNTIME_MOVES else "agent.lifecycle.restore"
+            self.policy.authorize_studio(key, actor, resource=f"{frm.value if frm else None}->{to.value}")
+            return
         if self.identity is None:
             if actor == REGISTRY_PRINCIPAL:                  # bare construction (no identity service): definition loading only
                 return

@@ -33,7 +33,7 @@ def test_the_rule_table_is_the_documented_inventory(orch):
         ("agent", "execute_task"), ("budget", "change"), ("data", "read_memory"), ("external", "activate_api"),
         ("external", "communicate"), ("external", "transfer_data"), ("filesystem", "read"), ("git", "operate"),
         ("production", "admin"), ("production", "contribute"), ("production", "execute"), ("production", "operate"),
-        ("production", "review"), ("production", "view"), ("project", "modify"), ("provider", "use"),
+        ("production", "review"), ("project", "modify"), ("provider", "use"),
         ("publishing", "publish"), ("release", "mark_candidate"), ("release", "prepare"), ("spending", "record"),
         ("spending", "reserve"), ("task", "schedule"), ("unity", "asset_update"), ("unity", "execute"),
         ("unity", "inspect"), ("unity", "record_build"), ("unity", "register")])

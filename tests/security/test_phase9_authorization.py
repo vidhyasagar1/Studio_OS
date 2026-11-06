@@ -314,6 +314,8 @@ def test_every_project_action_records_its_denial_under_its_own_policy_key(w):
     o.tasks.transition(w.ta.id, S.REVIEW, w.operator)                        # so a review outcome can be attempted
     mem = o.memory.create(MemoryScope.PROJECT, "game_design", "k", "claim", principal=w.owner_a, project_id=w.a.id, title="M")
     run = make_run(w)
+    exec_task = w.mk(w.a, w.owner_a, "game_designer", "execution subject")
+    ex = o.executions.schedule(exec_task.id, "deterministic", w.operator)
     ap = o.approvals.request(ActionCategory.DESTRUCTIVE_OP, "scoped", w.owner_a, project_id=w.a.id)
     calls = {
         "task.read": lambda: o.tasks.get_task(w.ta.id, out),
@@ -336,6 +338,8 @@ def test_every_project_action_records_its_denial_under_its_own_policy_key(w):
         "memory.write": lambda: o.memory.update(mem.id, "x", principal=out, expected_version=mem.version),
         "memory.review": lambda: o.memory.review(mem.id, out),
         "memory.verify": lambda: o.memory.verify(mem.id, owner),
+        "execution.attest": lambda: o.executions.attest_ai_result(ex.id, "an output", out),
+        "execution.verify": lambda: o.executions.verify(ex.id, out),
         "approval.decide": lambda: o.approvals.decide(ap.id, True, owner),
         "approval.request": lambda: o.approvals.request(ActionCategory.DESTRUCTIVE_OP, "x", out, project_id=w.a.id),
     }

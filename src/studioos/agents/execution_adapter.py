@@ -49,6 +49,11 @@ class ExecutionAdapter:
             raise ConfigurationError("ExecutionAdapter has no IdentityService; human attestation is disabled")
         return self.identity.require_human(principal, permission)
 
+    def _project_decision(self, key: str, principal, rec) -> None:
+        """Central, project-aware decision for attestation/verification (members-only projects need project review rights)."""
+        if self.policy is not None:
+            self.policy.authorize(key, principal, self.tasks.get_task(rec.task_id).project_id, resource=f"execution:{rec.id}")
+
     def _audit(self, actor, action, exec_id, **details):
         if self.audit:
             self.audit.log(actor, action, "execution", str(exec_id), category="execution", details=details)
@@ -141,6 +146,7 @@ class ExecutionAdapter:
         """A VERIFIED human states that Claude (run by them in Claude Code) produced `output`."""
         attested_by = self._human(principal, Permission.ATTEST_AI)     # authorize BEFORE revealing anything
         rec = self.get(execution_id)
+        self._project_decision("execution.attest", principal, rec)
         if rec.status != ExecutionStatus.AWAITING_HUMAN or rec.provider != "claude_assisted":
             raise ValidationFailed("only claude_assisted executions awaiting a human can be attested")
         if not output.strip() or len(output) > 200_000:
@@ -157,6 +163,7 @@ class ExecutionAdapter:
     def verify(self, execution_id: int, principal: Principal, note: str = "") -> ExecutionRecord:
         verified_by = self._human(principal, Permission.VERIFY_RESULTS)
         rec = self.get(execution_id)
+        self._project_decision("execution.verify", principal, rec)
         if rec.status != ExecutionStatus.EXECUTED:
             raise ValidationFailed(f"execution {execution_id} is {rec.status.value}; nothing to verify")
         with transaction(self.conn):

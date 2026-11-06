@@ -121,6 +121,7 @@ class IdentityService:
         self.session_ttl_minutes = session_ttl_minutes
         self._key = key or secrets.token_bytes(32)      # per-process; sessions end on restart
         self._revoked: set[str] = set()
+        self.policy = None            # PolicyManager, injected by the orchestrator (operator administration decisions)
 
     # ------------------------------------------------------------ internals
     def _now(self) -> str:
@@ -148,6 +149,22 @@ class IdentityService:
                            result="denied" if denied else "success")
 
     # ------------------------------------------------------------ operators
+    def _admin(self, by: object, key: str) -> Principal:
+        """Operator-administration gate: the central studio action when a policy engine is wired, else the bare permission check."""
+        if self.policy is not None:
+            return self.policy.authorize_studio(key, by)
+        return self.require_human(by, Permission.MANAGE_OPERATORS)
+
+    def _verify_audited(self, by: object, key: str) -> Principal:
+        """Verify a caller whose permission is decided later (self-service reads); a refused unauthenticated attempt is audited
+        under the same policy key as any other denial."""
+        try:
+            return self.verify(by)
+        except AuthenticationError as e:
+            if self.policy is not None:
+                self.policy._record(key, by if isinstance(by, (str, Principal)) else "unknown", None, "", "denied", key, str(e))
+            raise
+
     def operator_count(self) -> int:
         return self.conn.execute("SELECT COUNT(*) FROM operators WHERE active=1").fetchone()[0]
 
@@ -178,7 +195,7 @@ class IdentityService:
                 raise ValidationFailed("the first operator must have the 'owner' role")
             creator = "bootstrap:local-cli"
         else:
-            creator = self.require_human(created_by, Permission.MANAGE_OPERATORS).id
+            creator = self._admin(created_by, "operator.create").id
         salt = secrets.token_bytes(16)
         with transaction(self.conn):
             try:
@@ -205,7 +222,7 @@ class IdentityService:
         ).fetchone()[0]
 
     def deactivate_operator(self, name: str, by: Principal) -> Operator:
-        actor = self.require_human(by, Permission.MANAGE_OPERATORS)
+        actor = self._admin(by, "operator.deactivate")
         row = self.conn.execute("SELECT id, role FROM operators WHERE name=? AND active=1", (name,)).fetchone()
         if row is None:
             raise NotFoundError(f"active operator '{name}' not found")
@@ -221,7 +238,7 @@ class IdentityService:
         return self._operator(row["id"])
 
     def set_role(self, name: str, role: str, by: Principal) -> Operator:
-        actor = self.require_human(by, Permission.MANAGE_OPERATORS)
+        actor = self._admin(by, "operator.set_role")
         if role not in ROLES:
             raise ValidationFailed(f"role must be one of {ROLES}")
         row = self.conn.execute("SELECT id, role FROM operators WHERE name=? AND active=1", (name,)).fetchone()
@@ -298,9 +315,9 @@ class IdentityService:
 
     def active_sessions(self, by: Principal, operator: Optional[str] = None) -> list[dict]:
         """Sessions that are neither revoked nor expired. Needs manage_operators (an operator may list their own)."""
-        p = self.verify(by)
+        p = self._verify_audited(by, "operator.sessions")
         if operator is None or operator.lower() != p.id.lower():
-            self.require_human(p, Permission.MANAGE_OPERATORS)
+            self._admin(p, "operator.sessions")
         q, a = ("SELECT session_id, operator, role, issued_at, expires_at FROM operator_sessions "
                 "WHERE revoked_at IS NULL AND expires_at > ?"), [self._now()]
         if operator is not None:
@@ -309,7 +326,7 @@ class IdentityService:
                 if r["session_id"] not in self._revoked]
 
     def revoke_operator_sessions(self, name: str, by: Principal, reason: str) -> int:
-        actor = self.require_human(by, Permission.MANAGE_OPERATORS)
+        actor = self._admin(by, "operator.revoke_sessions")
         if not reason or not reason.strip():
             raise ValidationFailed("a reason is required to revoke sessions")
         ids = [r[0] for r in self.conn.execute(
@@ -322,7 +339,7 @@ class IdentityService:
         return len(ids)
 
     def reactivate_operator(self, name: str, by: Principal) -> Operator:
-        actor = self.require_human(by, Permission.MANAGE_OPERATORS)
+        actor = self._admin(by, "operator.reactivate")
         row = self.conn.execute("SELECT id FROM operators WHERE name=? AND active=0", (name,)).fetchone()
         if row is None:
             raise NotFoundError(f"inactive operator '{name}' not found")
@@ -334,9 +351,9 @@ class IdentityService:
     def describe_operator(self, name: str, by: Principal) -> dict:
         """Permission inspector: role, status, effective permissions, project memberships, security state. manage_operators, or
         the operator themself."""
-        p = self.verify(by)
+        p = self._verify_audited(by, "operator.inspect")
         if p.id.lower() != (name or "").lower():
-            self.require_human(p, Permission.MANAGE_OPERATORS)
+            self._admin(p, "operator.inspect")
         row = self.conn.execute("SELECT * FROM operators WHERE LOWER(name)=LOWER(?)", (name,)).fetchone()
         if row is None:
             raise NotFoundError(f"operator '{name}' not found")

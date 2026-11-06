@@ -72,7 +72,7 @@ See `FINAL_SYSTEM_ARCHITECTURE.md`.
 | Studio Director as a separate package | `studio/director.py` | it composes services owned by `studio/` |
 
 ## Security architecture (Phase 9)
-Authorization layers, in order: global permission (`identity.require_human`) -> `PolicyManager` (27 domain rules via `enforce`, 23 project
+Authorization layers, in order: global permission (`identity.require_human`) -> `PolicyManager` (26 domain rules via `enforce`, 23 project
 actions via `authorize`) -> `ProjectAccess` roles/capabilities -> agent own-task rule -> approvals/budget. `principal=None` is an
 anonymous caller; trusted components use `for_component(name)` views (`core/infrastructure.py`). The audit log is hash-chained and carries
 a correlation id (migration 013); sessions are persisted for revocation and inventory. Read models for the Security, Governance and

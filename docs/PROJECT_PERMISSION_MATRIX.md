@@ -78,6 +78,8 @@ a project admin.
 | `memory.review` | review | operate | never | yes | accept an unverified memory entry as reviewed |
 | `memory.verify` | review | verify_memory | never | yes | review/verify/supersede project memory, resolve conflicts |
 | `approval.decide` | review | approve_requests | never | yes | decide or revoke an approval tied to a project |
+| `execution.attest` | review | attest_ai | never | yes | attest that a human-run AI produced an output |
+| `execution.verify` | review | verify_results | never | yes | verify an execution result |
 | `approval.request` | contribute | - | may (own task) | no | request an approval for a project |
 <!-- actions:end -->
 

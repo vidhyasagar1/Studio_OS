@@ -26,8 +26,8 @@ tests (named in brackets). Anything not listed here must be treated as unprotect
 
 ## 3. Authorization layers (every layer must allow)
 1. **Global permission** of a human (`owner`, `approver`, `operator`, `viewer` role permissions) via `identity.require_human`.
-2. **Central policy** (`PolicyManager`): 27 domain rules (`enforce(domain, action, ...)`: provider, filesystem, git, unity, spending,
-   budget, release, publishing, external, ...) plus **23 project actions** (`authorize(key, actor, project_id)`: `task.*`,
+2. **Central policy** (`PolicyManager`): 26 domain rules (`enforce(domain, action, ...)`: provider, filesystem, git, unity, spending,
+   budget, release, publishing, external, ...) plus **25 project actions** (`authorize(key, actor, project_id)`: `task.*`,
    `workflow.*`, `memory.*`, `approval.*`). Denials are audited (`policy.<key>`); sensitive allows are audited too.
 3. **Project role** (`ProjectAccess`): `open` (legacy) or `members` projects; roles owner/admin/operator/reviewer/viewer; fine-grained
    capabilities in [`PROJECT_PERMISSION_MATRIX.md`](PROJECT_PERMISSION_MATRIX.md).

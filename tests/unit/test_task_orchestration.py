@@ -228,13 +228,13 @@ def test_run_if_is_validated_and_evaluated():
 
 
 def test_definition_versions_are_persisted_once_and_changes_create_a_new_row(orch):
-    rows = orch.workflows.register_definitions()
+    rows = orch.workflows.register_definitions(orch.identity.issue_system("workflow"))
     assert all(not r["new"] for r in rows)                                                       # bootstrap already stored them
     assert len(orch.workflows.definition_versions("GAME_PRODUCTION")) == 1
     wf = orch.workflow_registry.get("GAME_PRODUCTION")
     changed = wf.model_copy(update={"version": "1.1.0", "description": "revised"})
     orch.workflow_registry.register(changed)
-    assert any(r["new"] and r["version"] == "1.1.0" for r in orch.workflows.register_definitions())
+    assert any(r["new"] and r["version"] == "1.1.0" for r in orch.workflows.register_definitions(orch.identity.issue_system("workflow")))
     assert [v["version"] for v in orch.workflows.definition_versions("GAME_PRODUCTION")] == ["1.0.0", "1.1.0"]
     with pytest.raises(sqlite3.DatabaseError, match="append-only"):
         orch.conn.execute("UPDATE workflow_definitions SET definition='{}'")

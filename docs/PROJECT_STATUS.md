@@ -23,7 +23,7 @@ not grant (NTFS junction variants ran). **Coverage: not measured** (`pytest-cov`
 | 1 / 1.1 Platform and governance hardening | COMPLETE |
 | 2 AI Workforce | COMPLETE |
 | 3 Task and Workflow Orchestration | PARTIALLY COMPLETE (no outcome-based branching, concurrency or AI Director) |
-| 4 Studio Governance | PARTIALLY COMPLETE (23 project actions + 27 rules are central; agent lifecycle, attestation, operator/settings administration are service-local) |
+| 4 Studio Governance | PARTIALLY COMPLETE (25 project actions + 26 rules are central; agent lifecycle, attestation, operator/settings administration are service-local) |
 | 5 Studio Memory | COMPLETE (project-isolated since Phase 9) |
 | 6 Streamlit Dashboard | PARTIALLY COMPLETE (14 pages incl. Security and Access, Governance Overview, System Health; real-browser verified in Chrome; no UI for budget reservations/limits creation) |
 | 7 Unity Integration | PARTIALLY COMPLETE (validated with a real Unity 2022.3.28f1 on a **minimal probe project** only; see `UNITY_INTEGRATION.md`) |

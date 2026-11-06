@@ -156,7 +156,7 @@ lifecycle, attestation, workflow controls, operators/settings and the principal-
 except where stated, not project-aware.
 
 ## Phase 9 inventory (current state; supersedes the earlier "service-local" lists where they differ)
-`PolicyManager` now decides **27 domain rules** (`enforce`) and **23 project actions** (`authorize`; table in
+`PolicyManager` now decides **26 domain rules** (`enforce`) and **25 project actions** (`authorize`; table in
 `PROJECT_PERMISSION_MATRIX.md`). Every project action is exercised by a real denial in `tests/security/test_phase9_authorization.py`.
 | Operation | Central PolicyManager | Service-local enforcement | Project-aware | Tests |
 |---|---|---|---|---|

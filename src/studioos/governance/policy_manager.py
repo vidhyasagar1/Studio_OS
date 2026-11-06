@@ -87,8 +87,50 @@ PROJECT_ACTIONS: dict[str, ActionSpec] = {
     "memory.review": ActionSpec("review", Permission.OPERATE, True, "accept an unverified memory entry as reviewed", agents=False),
     "memory.verify": ActionSpec("review", Permission.VERIFY_MEMORY, True, "review/verify/supersede project memory, resolve conflicts", agents=False),
     "approval.decide": ActionSpec("review", Permission.APPROVE_REQUESTS, True, "decide or revoke an approval tied to a project", agents=False),
+    "execution.attest": ActionSpec("review", Permission.ATTEST_AI, True, "attest that a human-run AI produced an output", agents=False),
+    "execution.verify": ActionSpec("review", Permission.VERIFY_RESULTS, True, "verify an execution result", agents=False),
     "approval.request": ActionSpec("contribute", None, False, "request an approval for a project"),
 }
+
+
+@dataclass(frozen=True)
+class StudioActionSpec:
+    """A studio-level (not project-scoped) action. `system_components` lists the named system principals (`system:<name>`) that
+    may perform it: None = no system principal, ("*",) = any verified system principal. Agents never unless `agents`."""
+    human_perm: Optional[Permission]
+    system_components: Optional[tuple] = None
+    agents: bool = False
+    audit_allowed: bool = True
+    description: str = ""
+
+
+# Default deny: a key that is not here is refused and audited. Services call `PolicyManager.authorize_studio(key, actor)`.
+STUDIO_ACTIONS: dict[str, StudioActionSpec] = {
+    "operator.create": StudioActionSpec(Permission.MANAGE_OPERATORS, description="create an operator (after bootstrap)"),
+    "operator.deactivate": StudioActionSpec(Permission.MANAGE_OPERATORS, description="disable an operator and end their sessions"),
+    "operator.reactivate": StudioActionSpec(Permission.MANAGE_OPERATORS, description="re-enable an operator"),
+    "operator.set_role": StudioActionSpec(Permission.MANAGE_OPERATORS, description="change an operator's global role"),
+    "operator.revoke_sessions": StudioActionSpec(Permission.MANAGE_OPERATORS, description="end all sessions of an operator"),
+    "operator.inspect": StudioActionSpec(Permission.MANAGE_OPERATORS, description="inspect another operator's permissions"),
+    "operator.sessions": StudioActionSpec(Permission.MANAGE_OPERATORS, description="list other operators' active sessions"),
+    "agent.lifecycle.restore": StudioActionSpec(Permission.OPERATE, ("registry",), description="restore an agent's capability (ready/enable)"),
+    "agent.lifecycle.runtime_move": StudioActionSpec(Permission.OPERATE, ("*",), audit_allowed=False,
+                                                     description="runtime bookkeeping moves (ready<->busy, error)"),
+    "settings.log_level": StudioActionSpec(Permission.OPERATE, description="change the log level"),
+    "settings.demo_data": StudioActionSpec(Permission.OPERATE, description="load the labelled demo project"),
+    "workflow.register_definitions": StudioActionSpec(Permission.CHANGE_GOVERNANCE, ("workflow",),
+                                                      description="persist workflow definitions (immutable versions)"),
+}
+
+
+def studio_actions_markdown() -> str:
+    lines = ["| Action key | Humans (global permission) | System components | Agents | Audited when allowed | Purpose |",
+             "|---|---|---|---|---|---|"]
+    for key, s in STUDIO_ACTIONS.items():
+        comps = "-" if s.system_components is None else ("any" if s.system_components == ("*",) else ", ".join(s.system_components))
+        lines.append(f"| `{key}` | {s.human_perm.value if s.human_perm else '-'} | {comps} | {'may' if s.agents else 'never'} | "
+                     f"{'yes' if s.audit_allowed else 'no'} | {s.description} |")
+    return chr(10).join(lines)
 
 
 def project_actions_markdown() -> str:
@@ -140,7 +182,6 @@ class PolicyManager:
             ("unity", "asset_update"): self._unity_asset_update,
             ("release", "prepare"): self._release_prepare,
             ("release", "mark_candidate"): self._release_prepare,
-            ("production", "view"): self._production("view"),
             ("production", "contribute"): self._production("contribute"),
             ("production", "operate"): self._production("operate"),
             ("production", "review"): self._production("review"),
@@ -208,6 +249,35 @@ class PolicyManager:
         if spec.audit_allowed:
             self._record(key, who, project_id, resource, "success", key, "allowed")
         return verified
+
+    def authorize_studio(self, key: str, actor: Any, *, resource: str = "") -> Principal:
+        """Central decision for a studio-level action (see STUDIO_ACTIONS). Default deny for unknown keys; the actor must be a
+        verified principal (a name string is never enough). Humans need the global permission, system principals must be an
+        allowed named component, agents are refused unless the action says otherwise. Denials and (by default) allows are audited."""
+        spec = STUDIO_ACTIONS.get(key)
+        who = actor if isinstance(actor, (str, Principal)) else "unknown"
+        if spec is None:
+            self._record(key, who, None, resource, "denied", "default_deny", "no policy is configured: denied by default")
+            raise PermissionDenied(f"policy denied {key}: no policy is configured: denied by default")
+        try:
+            p = self.identity.verify(actor)
+            if p.type is PrincipalType.HUMAN:
+                if spec.human_perm is not None:
+                    self.identity.require_human(p, spec.human_perm)
+            elif p.type is PrincipalType.AGENT:
+                if not spec.agents:
+                    raise PermissionDenied(f"policy denied {key}: agents cannot perform this action")
+            else:
+                component = p.id.split(":", 1)[-1]
+                allowed = spec.system_components
+                if allowed is None or ("*" not in allowed and component not in allowed):
+                    raise PermissionDenied(f"policy denied {key}: system principal '{p.id}' is not an allowed component")
+        except (PermissionDenied, AuthenticationError) as e:
+            self._record(key, who, None, resource, "denied", key, str(e))
+            raise
+        if spec.audit_allowed:
+            self._record(key, p, None, resource, "success", key, "allowed")
+        return p
 
     def _record(self, key: str, who, project_id, resource: str, result: str, rule: str, reason: str) -> None:
         if self.audit:

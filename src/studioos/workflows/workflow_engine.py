@@ -91,8 +91,12 @@ class WorkflowEngine:
         return run.mode if run else None
 
     # -------------------------------------------------------------- lifecycle
-    def register_definitions(self, actor: str = "system:workflow") -> list[dict]:
-        """Persist every registered definition as an immutable (workflow, version, hash) row."""
+    def register_definitions(self, actor) -> list[dict]:
+        """Persist every registered definition as an immutable (workflow, version, hash) row. Central studio action
+        `workflow.register_definitions`: a verified human with change_governance or the `system:workflow` component. The actor is
+        explicit: a missing principal never defaults to system authority."""
+        if self.policy is not None:
+            self.policy.authorize_studio("workflow.register_definitions", actor)
         out = []
         for wf in self.registry.list():
             with transaction(self.conn):
