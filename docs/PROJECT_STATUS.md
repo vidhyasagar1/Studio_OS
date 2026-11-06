@@ -28,7 +28,7 @@ passed. **Coverage: not measured** (`pytest-cov` not installed; installs are not
 | 7 Unity Integration | PARTIALLY COMPLETE (uncommitted; synthetic projects only) |
 | 8 Autonomous Studio | PARTIALLY COMPLETE (uncommitted; rule-based Director, no real AI) |
 
-Schema version 14, 48 tables, 14 agents. Gaps and evidence per criterion: `PHASE_STATUS.md`.
+Schema version 16, 49 tables, 14 agents. Gaps and evidence per criterion: `PHASE_STATUS.md`.
 
 ## Verified by actually running
 - Full test suite (above), including migration upgrade tests on populated older databases (data, FKs, triggers, rollback).

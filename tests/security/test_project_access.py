@@ -152,7 +152,7 @@ def test_membership_changes_are_authorized_granular_and_audited(orch, strict):
             orch.access.set_role(strict.id, "Bob Member", role, ann)
     with pytest.raises(PermissionDenied, match="needs a project owner"):
         orch.access.remove_member(strict.id, "Oscar Operator", ann)                 # nor touch an owner
-    with pytest.raises(PermissionDenied, match="lacks 'admin'"):
+    with pytest.raises(PermissionDenied, match="lacks 'project.manage_members'"):
         orch.access.add_member(strict.id, "Vera Viewer", "viewer", bob)             # a viewer cannot administer
     with pytest.raises(ConflictError):
         orch.access.add_member(strict.id, "Bob Member", "viewer", owner)

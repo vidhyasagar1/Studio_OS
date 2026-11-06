@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from studioos.core.exceptions import (AuthenticationError, PermissionDenied, ValidationFailed)
+from studioos.core.exceptions import AuthenticationError, NotFoundError, PermissionDenied, ValidationFailed
 from studioos.core.models import ActionCategory, AgentState as A, MemoryScope
 from studioos.governance.policy_manager import PROJECT_ACTIONS
 from studioos.governance.project_access import (CAPABILITIES, COARSE_OF_FINE, FINE_CAPABILITIES, FINE_OF_COARSE, ROLE_CAPS,
@@ -85,6 +85,7 @@ def test_every_project_action_is_used_by_a_service():
 
 def test_sensitive_allowed_decisions_are_audited_with_the_actor(w):
     t = w.mk(w.a, w.owner_a, "game_designer", "gate me")
+    w.o.access.add_member(w.a.id, w.o.people.owner.id, "admin", w.owner_a)       # studio ownership alone grants no project rights
     w.o.tasks.set_approval_requirement(t.id, ActionCategory.DESTRUCTIVE_OP, w.o.people.owner, "tighten")
     e = w.o.audit.query(action_prefix="policy.task.set_gate")[0]
     assert e.result == "success" and e.actor == w.o.people.owner.id and e.project_id == w.a.id
@@ -134,7 +135,7 @@ def test_infrastructure_views_use_a_verified_component_principal(w):
     o = w.o
     view = o.tasks.for_component("scheduler")
     assert view.get_task(w.ta.id).id == w.ta.id and view.list_tasks(project_id=w.a.id)
-    with pytest.raises(Exception, match="invalid component name"):
+    with pytest.raises(ValidationFailed, match="invalid component name"):
         o.tasks.for_component("Bad Name!")
     assert o.memory.for_component("runtime").list(project_id=w.a.id) == []
     o.tasks.add_comment(w.ta.id, "ok", w.owner_a)
@@ -203,7 +204,7 @@ def test_project_memory_is_isolated_per_project_and_per_role(w):
                 call()
     assert [e.title for e in o.memory.list(principal=w.owner_a)] == ["A"]               # unfiltered list: only readable projects
     assert [e.title for e in o.memory.list(principal=w.owner_b)] == ["B"]
-    with pytest.raises(Exception):                                                      # IDOR through project_id scoping
+    with pytest.raises(NotFoundError):                                                  # IDOR through project_id scoping
         o.memory.get(theirs.id, project_id=w.a.id, principal=w.owner_a)
     assert o.memory.get(mine.id, principal=w.viewer).title == "A"                       # viewers read
     for who in (w.viewer, w.reviewer):                                                  # but cannot write
@@ -338,14 +339,9 @@ def test_every_project_action_records_its_denial_under_its_own_policy_key(w):
         "approval.decide": lambda: o.approvals.decide(ap.id, True, owner),
         "approval.request": lambda: o.approvals.request(ActionCategory.DESTRUCTIVE_OP, "x", out, project_id=w.a.id),
     }
-    # task.set_gate cannot be denied by the project layer: only studio owners hold change_governance and studio ownership
-    # administers governance of every project (documented in GOVERNANCE.md). Its allowed decisions are audited instead.
-    exempt = {"task.set_gate"}
-    assert set(calls) | exempt == set(PROJECT_ACTIONS), (set(PROJECT_ACTIONS) | exempt) ^ set(calls)
-    o.tasks.set_approval_requirement(other.id, ActionCategory.DESTRUCTIVE_OP, owner, "tighten")
-    assert o.audit.query(action_prefix="policy.task.set_gate", result="success")
-    with pytest.raises(DENIED):
-        o.tasks.set_approval_requirement(other.id, None, out, "an operator cannot weaken governance")
+    # a studio owner who is not a project admin cannot change a project's gates (studio ownership is not membership)
+    calls["task.set_gate"] = lambda: o.tasks.set_approval_requirement(other.id, ActionCategory.DESTRUCTIVE_OP, owner, "x")
+    assert set(calls) == set(PROJECT_ACTIONS), set(PROJECT_ACTIONS) ^ set(calls)
     for key, call in calls.items():
         try:
             call()
@@ -355,4 +351,6 @@ def test_every_project_action_records_its_denial_under_its_own_policy_key(w):
             pytest.fail(f"{key} did not deny an unauthorized caller")
         recorded = o.audit.query(action_prefix=f"policy.{key}", result="denied")
         assert recorded and recorded[0].project_id == w.a.id, key
+    with pytest.raises(DENIED):
+        o.tasks.set_approval_requirement(other.id, None, out, "an operator cannot weaken governance")
     w.unchanged(w.tb)

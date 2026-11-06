@@ -8,7 +8,7 @@ pytest.importorskip("streamlit")
 
 from studioos.core.exceptions import AuthenticationError, PermissionDenied  # noqa: E402
 from tests.integration.test_dashboard import db, make  # noqa: E402
-from tests.integration.test_dashboard_continuation import texts, visible  # noqa: E402
+from tests.integration.test_dashboard_continuation import texts  # noqa: E402
 from tests.security.test_task_isolation import World  # noqa: E402
 
 DENIED = (PermissionDenied, AuthenticationError)
@@ -68,7 +68,7 @@ def test_project_access_and_governance_only_cover_projects_the_caller_may_view(o
 def test_system_health_reports_every_area_without_claiming_real_unity_validation(orch):
     h = orch.security.system_health(orch.people.viewer)                                   # any verified human may read health
     assert {"checks", "schema", "agents", "workflows", "executions", "unity", "backups", "audit_chain"} <= set(h)
-    assert h["schema"]["current"] == h["schema"]["latest"] == 14 and h["schema"]["applied"][-1] == "014_money_guards"
+    assert h["schema"]["current"] == h["schema"]["latest"] == 16 and h["schema"]["applied"][-1] == "016_audit_query_indexes"
     assert h["audit_chain"]["ok"] and any(c["name"] == "audit:chain" and c["ok"] for c in h["checks"])
     assert h["unity"]["execution_enabled"] is False and h["unity"]["validated_with_real_unity"] is False
     assert h["agents"]["by_state"] and h["backups"]["count"] == 0 and h["backups"]["integrity"] == "no backups found"
@@ -142,3 +142,22 @@ def test_governance_page_is_limited_to_visible_projects(tmp_path):
         at = make(d, "governance_overview", actor=actor, seed=seed).run()
         assert not at.exception, actor
         assert ("Topsecret approval" in texts(at)) is expect, actor
+
+
+def test_open_project_transition_needs_confirmation_and_is_hidden_from_people_who_cannot_use_it(tmp_path):
+    for actor in ("viewer", "operator", ""):
+        d = tmp_path / (actor or "anon")
+        d.mkdir()
+        at = make(d, "security_access", actor=actor, seed=SEED).run()
+        assert not at.exception and not [b for b in at.button if b.key == "sa_tr_go"], actor
+    owner_dir = tmp_path / "owner"
+    owner_dir.mkdir()
+    at = make(owner_dir, "security_access", actor="owner", seed=SEED).run()
+    assert not at.exception
+    assert next(b for b in at.button if b.key == "sa_tr_go").proto.disabled                 # no confirmation yet
+    at.checkbox(key="sa_tr_ok").check().run()
+    at.button(key="sa_tr_go").click().run()
+    assert not at.exception
+    row = db(owner_dir).execute("SELECT access_mode FROM projects WHERE name='Open Legacy'").fetchone()
+    assert row[0] == "members"
+    assert db(owner_dir).execute("SELECT actor FROM audit_log WHERE action='project.transition_to_members'").fetchone()[0] == "Vidhya"

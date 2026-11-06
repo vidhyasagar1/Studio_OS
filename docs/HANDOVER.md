@@ -23,7 +23,7 @@ Schema 12. Coverage is not measured. See `PROJECT_STATUS.md` and `SECURITY.md`.
 - Tests that prove the controls: `tests/security/`.
 
 ## Gotchas
-- New migration = new numbered file; never edit applied ones (001-014). Table rebuild needs the FK-off header.
+- New migration = new numbered file; never edit applied ones (001-016). Table rebuild needs the FK-off header.
 - New `STUDIOOS_*` variable => add to `.env.example`; new table => add to `ARCHITECTURE.md` (tests check both).
 - `tests/conftest.py::make_people` creates owner/approver/operator/viewer principals.
 - On Windows use `;` between `PYTHONPATH` entries. Do not rename `dashboard/views` to `pages`.

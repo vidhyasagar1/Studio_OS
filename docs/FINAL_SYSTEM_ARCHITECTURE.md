@@ -1,6 +1,6 @@
 # Final System Architecture (after Phases 1-8)
 
-Modular monolith: one Python process, one SQLite database (schema 14, 48 tables, 63 triggers), Streamlit dashboard + CLI over the
+Modular monolith: one Python process, one SQLite database (schema 16, 49 tables, 66 triggers), Streamlit dashboard + CLI over the
 same services. Composition root: `StudioOrchestrator` (`studio/orchestrator.py`).
 
 ```
@@ -16,7 +16,7 @@ same services. Composition root: `StudioOrchestrator` (`studio/orchestrator.py`)
    production: deliverables, quality gates, release preparation, recovery
    integrations: unity (registry, assets, csharp, runner), git (read-only), steam (stub, no access)
    studio: projects (profile/milestones/modes), insights (dashboard aggregations), reports
-                    SQLite (migrations 001-014)
+                    SQLite (migrations 001-016)
 ```
 
 ## Control flow for restricted work

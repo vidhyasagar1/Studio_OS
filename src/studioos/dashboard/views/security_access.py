@@ -19,14 +19,14 @@ def render(o) -> None:
     admin = Permission.MANAGE_OPERATORS.value in o.identity.permissions_of(principal)
     tabs = st.tabs(["Project access", "Security events", "Operators and sessions"])
     with tabs[0]:
-        _project_access(o, principal)
+        _project_access(o, principal, admin)
     with tabs[1]:
         _events(o, principal) if admin else st.info("Security events are visible to studio owners (manage_operators).")
     with tabs[2]:
         _operators(o, principal) if admin else st.info("Operator administration needs the manage_operators permission.")
 
 
-def _project_access(o, principal) -> None:
+def _project_access(o, principal, admin: bool) -> None:
     rows = o.security.project_access(principal)
     if not rows:
         st.caption("No projects are visible to you.")
@@ -35,11 +35,30 @@ def _project_access(o, principal) -> None:
             "roles": ", ".join(f"{k}:{v}" for k, v in sorted(r["roles"].items())), "owners": ", ".join(r["owners"]),
             "your role": r["my_role"] or "-", "note": r["warning"]} for r in rows])
     st.caption("Change membership, roles and the access mode on the Projects page (project owners and admins).")
+    # only studio owners and project owners may transition a project, so nobody else is shown the control
+    _transition(o, principal, [r for r in rows if r["access_mode"] == "open" and (admin or r["my_role"] == "owner")])
     chosen = st.selectbox("Membership history of", [r["project_id"] for r in rows], key="sa_hist",
                           format_func=lambda i: md_escape(next(r["name"] for r in rows if r["project_id"] == i), 60))
     table([{"at": h["at"], "operator": md_escape(h["operator"], 60), "change": h["action"], "from": h["role_from"] or "",
             "to": h["role_to"] or "", "by": md_escape(h["actor"], 60)} for h in o.access.history(chosen)][-100:],
           "No membership changes recorded.")
+
+
+def _transition(o, principal, open_rows) -> None:
+    """Controlled open -> members transition: report first, then an explicit confirmation."""
+    if not open_rows:
+        return
+    with st.expander(f"Legacy open projects ({len(open_rows)}): move to members-only"):
+        chosen = st.selectbox("Open project", [r["project_id"] for r in open_rows], key="sa_tr_proj",
+                              format_func=lambda i: md_escape(next(r["name"] for r in open_rows if r["project_id"] == i), 60))
+        rep = o.access.transition_report(chosen)
+        st.markdown(f"Operators who would **lose access**: {md_escape(', '.join(rep['would_lose_access']) or 'none', 300)}")
+        st.caption("You become the project owner. Add the people who must keep access on the Projects page afterwards, or "
+                   "pre-assign them with the Python API (`transition_to_members(..., members={...})`).")
+        sure = st.checkbox("I understand that everyone else loses access", key="sa_tr_ok")
+        if st.button("Switch to members-only", key="sa_tr_go", disabled=not sure):
+            if run_action(lambda: o.access.transition_to_members(chosen, principal, confirm=True), "Project is now members-only"):
+                st.rerun()
 
 
 def _events(o, principal) -> None:

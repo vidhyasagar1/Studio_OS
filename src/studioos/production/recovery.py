@@ -247,9 +247,10 @@ class RecoveryService:
             if not confirm_not_executed:
                 raise ValidationFailed("confirm_not_executed=True is required: abandoning an execution is only safe "
                                        "if its action did not already take effect")
-            for e in open_execs:
-                self.executions.abandon(e.id, p, f"resume: {reason.strip()}")
-            self.checkpoint(task.project_id, "resume", {"abandoned": [e.id for e in open_execs]}, task_id)
+            with transaction(self.conn):                  # all or nothing: a failure leaves every execution untouched
+                for e in open_execs:
+                    self.executions.abandon(e.id, p, f"resume: {reason.strip()}")
+                self.checkpoint(task.project_id, "resume", {"abandoned": [e.id for e in open_execs]}, task_id)
             return {"action": "abandoned_unfinished_executions", "execution_ids": [e.id for e in open_execs]}
         raise ValidationFailed(f"task is {task.status.value}: only failed tasks or in-progress tasks with unfinished "
                                "executions can be resumed")

@@ -11,9 +11,11 @@ succeed today**; this module only implements the safe interface around it:
 Nothing here makes a network call, reads Claude Code credentials, or enables a provider."""
 from __future__ import annotations
 
+import sqlite3
 from typing import Optional
 
-from ..core.exceptions import PermissionDenied, ValidationFailed
+from ..core.database import transaction, utcnow_iso
+from ..core.exceptions import ConflictError, NotFoundError, PermissionDenied, ValidationFailed
 from ..core.identity import Permission, PrincipalType
 from ..core.models import ActionCategory, ApprovalStatus
 
@@ -46,6 +48,10 @@ class ProviderActivation:
             f"{self.settings.execution_timeout_seconds:g}s")
         add("process isolation available", True, "deterministic process-isolated handlers exist; a real client must use them")
         if project_id is not None:
+            granted = self.project_permitted(provider_name, project_id) if getattr(prov, "external", False) or \
+                provider_name == "local_model" else True
+            add("project-level provider permission", granted,
+                "granted by a project admin" if granted else "not granted: a project admin must grant this provider to the project")
             s = self.budget.summary(project_id)
             add("project budget approved", s.approved is not None and s.approved > 0,
                 f"approved={s.approved}, available={s.available}")
@@ -56,6 +62,50 @@ class ProviderActivation:
             add(label, ok, "approved and unused" if ok else "missing, pending, revoked or wrong category")
         return {"provider": provider_name, "status": prov.status().value, "ready": all(c["ok"] for c in checks),
                 "checks": checks}
+
+    # ------------------------------------------------- project-level permission
+    def project_permitted(self, provider_name: str, project_id: int) -> bool:
+        return self.policy._provider_granted(project_id, provider_name) if self.policy is not None else False
+
+    def project_permissions(self, project_id: int, principal) -> list[dict]:
+        self.policy.authorize("task.read", principal, project_id, resource="provider-permissions")
+        return [dict(r) for r in self.policy.access.conn.execute(
+            "SELECT id, provider, granted_by, granted_at, reason, revoked_at, revoked_by FROM project_provider_permissions "
+            "WHERE project_id=? ORDER BY id", (project_id,))]
+
+    def grant_project_permission(self, provider_name: str, project_id: int, principal, reason: str) -> dict:
+        """A project admin allows a provider for ONE project. This does not activate anything: the owner-approved activation
+        gate still decides, and it refuses while no reviewed client exists."""
+        p = self.identity.require_human(principal, Permission.OPERATE)
+        self.policy.enforce("production", "admin", principal=p, project_id=project_id, resource=f"provider:{provider_name}")
+        self.providers.get(provider_name)
+        if not reason or not reason.strip():
+            raise ValidationFailed("a reason is required to grant a provider to a project")
+        conn = self.policy.access.conn
+        with transaction(conn):
+            try:
+                conn.execute("INSERT INTO project_provider_permissions (project_id,provider,granted_by,granted_at,reason) "
+                             "VALUES (?,?,?,?,?)", (project_id, provider_name, p.id, utcnow_iso(), reason.strip()[:500]))
+            except sqlite3.IntegrityError:
+                raise ConflictError(f"provider '{provider_name}' is already granted to project {project_id}") from None
+            if self.audit:
+                self.audit.log(p, "provider.project_granted", "project", str(project_id), category="governance",
+                               project_id=project_id, details={"provider": provider_name, "reason": reason.strip()[:200]})
+        return {"project_id": project_id, "provider": provider_name, "granted_by": p.id}
+
+    def revoke_project_permission(self, provider_name: str, project_id: int, principal, reason: str) -> None:
+        p = self.identity.require_human(principal, Permission.OPERATE)
+        self.policy.enforce("production", "admin", principal=p, project_id=project_id, resource=f"provider:{provider_name}")
+        conn = self.policy.access.conn
+        with transaction(conn):
+            cur = conn.execute("UPDATE project_provider_permissions SET revoked_at=?, revoked_by=? "
+                               "WHERE project_id=? AND provider=? AND revoked_at IS NULL",
+                               (utcnow_iso(), p.id, project_id, provider_name))
+            if cur.rowcount != 1:
+                raise NotFoundError(f"no active grant of '{provider_name}' for project {project_id}")
+            if self.audit:
+                self.audit.log(p, "provider.project_revoked", "project", str(project_id), category="governance",
+                               project_id=project_id, details={"provider": provider_name, "reason": (reason or "")[:200]})
 
     # ---------------------------------------------------------------- actions
     def request_activation(self, provider_name: str, project_id: int, principal, justification: str) -> dict:

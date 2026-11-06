@@ -322,13 +322,14 @@ def test_activation_is_refused_even_with_every_approval_and_config_and_consumes_
     from pydantic import SecretStr
     p = orch.projects.create_project("Full house", "", orch.people.operator)
     out = orch.provider_activation.request_activation("external_api", p.id, orch.people.operator, "Need drafts")
-    orch.access.add_member(p.id, orch.people.owner.id, "reviewer", orch.people.operator)  # approvals tied to a members-only project need project review rights
+    orch.access.add_member(p.id, orch.people.owner.id, "admin", orch.people.operator)     # approvals and activation need project rights
     for aid in out.values():
         orch.approvals.decide(aid, True, orch.people.owner, "ok")
     orch.access.add_member(p.id, "Alice Approver", "reviewer", orch.people.operator)      # budget approval = review
     orch.budget.set_approved_budget(p.id, 500, orch.people.approver)
     orch.settings.anthropic_api_key = SecretStr(SECRET)
     orch.settings.external_api_enabled = True
+    orch.provider_activation.grant_project_permission("external_api", p.id, orch.people.operator, "needed for drafts")
     ready = orch.provider_activation.readiness("external_api", p.id, out["activation_approval_id"],
                                                out["data_transfer_approval_id"])
     assert [c["check"] for c in ready["checks"] if not c["ok"]] == ["client implemented"]

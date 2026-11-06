@@ -91,11 +91,15 @@ class AuditManager:
         return {"ok": first_break is None, "rows": len(rows), "hashed": verified, "legacy_unchained": legacy,
                 "first_break": first_break, "reason": reason, "head": prev}
 
-    def get(self, entry_id: int) -> AuditEntry:
-        d = dict(self.conn.execute("SELECT * FROM audit_log WHERE id=?", (entry_id,)).fetchone())
+    @staticmethod
+    def _entry(row) -> AuditEntry:
+        d = dict(row)
         d["details"] = json.loads(d["details"])
         d["actor_verified"] = bool(d["actor_verified"])
         return AuditEntry(**d)
+
+    def get(self, entry_id: int) -> AuditEntry:
+        return self._entry(self.conn.execute("SELECT * FROM audit_log WHERE id=?", (entry_id,)).fetchone())
 
     def query(self, category: Optional[str] = None, actor: Optional[str] = None,
               actor_type: Optional[str] = None, entity_type: Optional[str] = None,
@@ -116,9 +120,9 @@ class AuditManager:
             clauses.append("at >= ?")
             args.append(since)
         where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
-        rows = self.conn.execute(
-            f"SELECT id FROM audit_log{where} ORDER BY id DESC LIMIT ?", [*args, max(1, min(limit, 5000))])
-        return [self.get(r[0]) for r in rows]
+        rows = self.conn.execute(                       # ONE query (it used to fetch ids and then each row separately)
+            f"SELECT * FROM audit_log{where} ORDER BY id DESC LIMIT ?", [*args, max(1, min(limit, 5000))])
+        return [self._entry(r) for r in rows]
 
     def recent(self, limit: int = 50) -> list[AuditEntry]:
         return self.query(limit=limit)

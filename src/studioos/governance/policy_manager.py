@@ -284,9 +284,19 @@ class PolicyManager:
         if status != ProviderStatus.AVAILABLE:
             return deny("provider.use", f"provider '{resource}' is {getattr(status, 'value', status)}")
         if attrs.get("external"):
+            if project_id is not None and not self._provider_granted(project_id, resource):
+                return deny("provider.use", f"external provider '{resource}' is not permitted for this project: "
+                                            "a project admin must grant it first")
             return deny("provider.use", "external providers need an approved external_api_activation",
                         ActionCategory.EXTERNAL_API_ACTIVATION)
         return allow("provider.use")
+
+    def _provider_granted(self, project_id: int, provider: str) -> bool:
+        if self.access is None:
+            return False
+        return self.access.conn.execute(
+            "SELECT 1 FROM project_provider_permissions WHERE project_id=? AND provider=? AND revoked_at IS NULL",
+            (project_id, provider)).fetchone() is not None
 
     def _production(self, cap: str):
         """Project capability gate for production services (deliverables, gates, recovery, projects, scheduler)."""

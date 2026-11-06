@@ -157,8 +157,11 @@ def test_operator_role_can_work_but_not_change_governance_or_membership(w):
 def test_set_approval_requirement_is_project_checked_for_the_global_owner_too(w):
     from studioos.core.models import ActionCategory
     o = w.o
+    with pytest.raises(DENIED):                                                   # studio ownership is not project membership
+        o.tasks.set_approval_requirement(w.tb.id, ActionCategory.DESTRUCTIVE_OP, o.people.owner, "tighten")
+    o.access.add_member(w.b.id, o.people.owner.id, "admin", w.owner_b)            # the project owner makes them a project admin
     assert o.tasks.set_approval_requirement(w.tb.id, ActionCategory.DESTRUCTIVE_OP, o.people.owner, "tighten") \
-        .approval_category is ActionCategory.DESTRUCTIVE_OP          # studio administration (documented): owner may administer
+        .approval_category is ActionCategory.DESTRUCTIVE_OP
     with pytest.raises(DENIED):
         o.tasks.set_approval_requirement(w.tb.id, None, w.owner_a, "weaken from another project")
 

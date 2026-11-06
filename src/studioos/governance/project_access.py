@@ -105,7 +105,7 @@ class ProjectAccess:
                 "AND status NOT IN ('completed','cancelled')", (project_id, agent_id)).fetchone()[0]
             return None if n else f"agent '{agent_id}' has no open task in project {project_id}"
         # human
-        if capability in ("admin", "project.manage_members") and p.role == "owner":
+        if capability == "project.manage_members" and p.role == "owner":
             return None                           # studio administration: may administer membership of any project
         if mode == "open":
             return None
@@ -182,7 +182,7 @@ class ProjectAccess:
         """Admins may grant viewer/reviewer/operator; granting or removing admin/owner needs a project owner (or the
         global studio owner acting as administrator). Returns the verified human."""
         p = self.identity.require_human(principal, Permission.OPERATE)
-        self.require(p, project_id, "admin")
+        self.require(p, project_id, "project.manage_members")
         if role not in GRANTABLE_BY_ADMIN and p.role != "owner" and self.role_of(project_id, p.id) != "owner":
             self._deny(p, project_id, f"granting '{role}' needs a project owner")
         return p
@@ -263,6 +263,58 @@ class ProjectAccess:
             if self.audit:
                 self.audit.log(p, "project.access_mode_changed", "project", str(project_id), category="governance",
                                project_id=project_id, details={"from": "open", "to": "members", "bootstrap": True})
+
+    # ------------------------------------------------- controlled open -> members transition
+    def open_projects(self) -> list[dict]:
+        """Legacy projects that still use global-permission-only access (the administrator's worklist)."""
+        return [{"project_id": r["id"], "name": r["name"]} for r in self.conn.execute(
+            "SELECT id, name FROM projects WHERE access_mode='open' ORDER BY id")]
+
+    def transition_report(self, project_id: int) -> dict:
+        """What switching a project from 'open' to 'members' would do (read-only): who keeps access, who loses it."""
+        mode = self.access_mode(project_id)
+        name = self.conn.execute("SELECT name FROM projects WHERE id=?", (project_id,)).fetchone()[0]
+        members = {m.operator.lower(): m.role for m in self.members(project_id)}
+        operators = [o for o in self.identity.list_operators() if o.active]
+        agents = [r[0] for r in self.conn.execute(
+            "SELECT DISTINCT assignee_agent_id FROM tasks WHERE project_id=? AND assignee_agent_id IS NOT NULL "
+            "AND archived_at IS NULL AND status NOT IN ('completed','cancelled')", (project_id,))]
+        return {"project_id": project_id, "name": name, "mode": mode,
+                "members": {o.name: members[o.name.lower()] for o in operators if o.name.lower() in members},
+                "would_lose_access": sorted(o.name for o in operators if o.name.lower() not in members),
+                "studio_owners_without_membership": sorted(o.name for o in operators
+                                                           if o.role == "owner" and o.name.lower() not in members),
+                "agents_with_open_tasks": sorted(agents),
+                "note": "In members mode only listed members act on the project; studio owners can still administer membership."}
+
+    def transition_to_members(self, project_id: int, principal, members: Optional[dict] = None, *,
+                              confirm: bool = False) -> dict:
+        """Administrative transition of a legacy 'open' project to 'members'. Needs a project owner or the studio owner.
+        Without `confirm=True` it is a dry run (a report, nothing changes). With it, the given {operator: role} members are added
+        and the mode is switched in ONE transaction (all or nothing); the caller becomes an owner if the project has none."""
+        p = self.identity.require_human(principal, Permission.OPERATE)
+        if p.role != "owner" and self.role_of(project_id, p.id) != "owner":
+            self._deny(p, project_id, "the transition to members-only needs a project owner or the studio owner")
+        report = self.transition_report(project_id)
+        if report["mode"] != "open":
+            raise ValidationFailed(f"project {project_id} is already members-only")
+        plan = {str(k): str(v) for k, v in (members or {}).items()}
+        for operator, role in plan.items():
+            if role not in ROLES:
+                raise ValidationFailed(f"role must be one of {ROLES}")
+            self._active_operator(operator)
+        if not confirm:
+            return {**report, "applied": False, "proposed_members": plan}
+        with transaction(self.conn):
+            for operator, role in plan.items():
+                if self.role_of(project_id, operator) is None:
+                    self.add_member(project_id, operator, role, p)
+            self.set_access_mode(project_id, "members", p)
+            if self.audit:
+                self.audit.log(p, "project.transition_to_members", "project", str(project_id), category="governance",
+                               project_id=project_id, details={"members_added": sorted(plan),
+                                                               "lost_access": report["would_lose_access"]})
+        return {**self.transition_report(project_id), "applied": True, "proposed_members": plan}
 
     def set_access_mode(self, project_id: int, mode: str, principal) -> str:
         """Switch between 'open' and 'members'. Needs a project owner (or the global studio owner). Switching to
