@@ -1,12 +1,12 @@
 import streamlit as st
 
 from ...core.models import ActionCategory, TaskPriority, TaskStatus
-from ..components.ui import (badge, current_principal, demo_notice, lines, md_escape, need_actor, plain, project_picker,
+from ..components.ui import (page_header, select_obj, badge, current_principal, demo_notice, lines, md_escape, need_actor, plain, project_picker,
                              run_action, table, visible_projects)
 
 
 def render(o) -> None:
-    st.header("Task Management")
+    page_header("Task Management")
     project = project_picker(o, "tk_proj", allow_all=True)
     if o.tasks.list_projects() == []:
         return
@@ -37,6 +37,14 @@ def render(o) -> None:
                      "approval": ("waiting for " + t.approval_category.value) if t.id in waiting else
                                  (t.approval_category.value + " (granted)" if t.approval_category and t.gate_approval_id
                                   else (t.approval_category.value if t.approval_category else ""))})
+    counts = {}
+    for r in rows:
+        counts[r["status"]] = counts.get(r["status"], 0) + 1
+    m = st.columns(4)
+    m[0].metric("Tasks shown", len(rows))
+    m[1].metric("Draft (to submit)", counts.get("draft", 0))
+    m[2].metric("In progress", counts.get("in_progress", 0))
+    m[3].metric("Completed", counts.get("completed", 0))
     view = st.radio("View", ["List", "Board"], horizontal=True, key="tk_view")
     if view == "List":
         table(rows, "No tasks match.")
@@ -52,9 +60,14 @@ def render(o) -> None:
     with st.expander("Create task"):
         actor = need_actor(o)
         pid = project.id if project else None
-        if pid is None:
-            st.caption("Pick a specific project above to create a task.")
         with st.form("new_task"):
+            if project is None:                       # "All projects" view: choose the target project here
+                choices = {p.id: p for p in visible_projects(o) if not p.is_demo}
+                if choices:
+                    pid = st.selectbox("Project", list(choices), key="nt_project",
+                                       format_func=lambda i: f"#{i} {choices[i].name}"[:120])
+                else:
+                    st.caption("No real (non-demo) project available: create one on the Projects page first.")
             title = st.text_input("Title", key="nt_title")
             desc = st.text_area("Description", key="nt_desc")
             cc = st.columns(3)
@@ -64,7 +77,10 @@ def render(o) -> None:
             crit = st.text_area("Acceptance criteria (one per line)", key="nt_crit")
             deliv = st.text_area("Deliverables (one per line)", key="nt_deliv")
             agent = st.selectbox("Assign to", ["(unassigned)"] + agents, key="nt_agent")
-            if st.form_submit_button("Create task") and actor and pid:
+            submitted = st.form_submit_button("Create task")
+            if submitted and not (actor and pid):
+                st.warning("Sign in as an operator and pick a specific project above to create a task.")
+            if submitted and actor and pid:
                 if run_action(lambda: o.tasks.create_task(
                         pid, title, desc, TaskPriority(nprio), lines(crit), lines(deliv), due or None,
                         None if gate == "(none)" else ActionCategory(gate),
@@ -74,10 +90,20 @@ def render(o) -> None:
         return
 
     st.subheader("Task detail")
-    t = st.selectbox("Task", tasks, key="tk_sel", format_func=lambda x: f"#{x.id} {x.title}")
-    t = o.tasks.get_task(t.id, current_principal(o))
+    # Options are ids, not Task objects: a changed Task (e.g. after Submit) is no longer equal to the old option, which made
+    # Streamlit reset the selection to the first task and the action buttons seemed to vanish.
+    by_id = {x.id: x for x in tasks}
+    sel_id = st.selectbox("Task", list(by_id), key="tk_sel", format_func=lambda i: f"#{i} [{by_id[i].status.value}] {by_id[i].title}")
+    t = o.tasks.get_task(sel_id, current_principal(o))
     st.markdown(f"**{md_escape(t.title)}** priority `{t.priority.value}`")
     badge(t.status.value)
+    _next = {"draft": "Next step: click **Submit (draft -> pending)** under Actions.",
+             "pending": "Next step: assign an agent, or wait until dependencies and approvals are met.",
+             "ready": "Next step: assign an agent.",
+             "assigned": "Next step: schedule an execution (Execution section below).",
+             "review": "Next step: a reviewer completes or returns the task."}.get(t.status.value)
+    if _next:
+        st.info(_next)
     plain(t.description, "(no description)")
     cc = st.columns(2)
     cc[0].markdown("**Acceptance criteria**\n" + ("\n".join(f"- {md_escape(x)}" for x in t.acceptance_criteria) or "_none_"))
@@ -100,9 +126,14 @@ def render(o) -> None:
     st.markdown("**Actions**")
     a1, a2, a3 = st.columns(3)
     with a1:
-        if t.status == TaskStatus.DRAFT and st.button("Submit (draft -> pending)", key="tk_submit"):
+        is_draft = t.status == TaskStatus.DRAFT
+        if st.button("Submit (draft -> pending)", key="tk_submit", disabled=not is_draft,
+                     help=None if is_draft else "Only draft tasks can be submitted."):
             if run_action(lambda: o.tasks.submit(t.id, actor), "Submitted"):
                 st.rerun()
+        if not is_draft:
+            st.caption(f"Task #{t.id} is '{t.status.value}', not draft. Pick a draft task in the Task list above "
+                       "(status is shown in brackets), or use Transition for other moves.")
         new_agent = st.selectbox("Assign to", agents, key="tk_assign_to")
         if st.button("Assign", key="tk_assign"):
             if run_action(lambda: o.tasks.assign(t.id, new_agent, actor), "Assigned"):
@@ -118,7 +149,7 @@ def render(o) -> None:
     with a3:
         others = [x for x in o.tasks.list_tasks(project_id=t.project_id, principal=current_principal(o)) if x.id != t.id]
         if others:
-            dep = st.selectbox("Add dependency on", others, key="tk_dep", format_func=lambda x: f"#{x.id} {x.title}")
+            dep = select_obj("Add dependency on", others, key="tk_dep", format_func=lambda x: f"#{x.id} {x.title}")
             if st.button("Add dependency", key="tk_dep_btn"):
                 if run_action(lambda: o.tasks.add_dependency(t.id, dep.id, actor), "Dependency added"):
                     st.rerun()
@@ -152,7 +183,7 @@ def render(o) -> None:
                 st.rerun()
     with e2:
         if execs:
-            ex = st.selectbox("Execution", execs, key="ex_sel", format_func=lambda e: f"#{e.id} {e.provider} [{e.status.value}]")
+            ex = select_obj("Execution", execs, key="ex_sel", format_func=lambda e: f"#{e.id} {e.provider} [{e.status.value}]")
             if st.button("Run", key="ex_run"):
                 if run_action(lambda: o.executions.run(ex.id, actor), "Run recorded"):
                     st.rerun()

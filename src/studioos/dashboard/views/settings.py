@@ -2,12 +2,12 @@ import streamlit as st
 
 from ...core.health import all_ok, run_health_checks
 from ...core.migrations import current_version, latest_version
-from ..components.ui import need_actor, project_picker, run_action, table
+from ..components.ui import page_header, need_actor, project_picker, run_action, table
 from . import _backups
 
 
 def render(o) -> None:
-    st.header("Settings")
+    page_header("Settings")
     st.subheader("Configuration (secrets are never shown)")
     table([{"setting": k, "value": v} for k, v in o.settings.public_dict().items()])
     st.caption("Change configuration through environment variables or .env (see .env.example) and restart.")

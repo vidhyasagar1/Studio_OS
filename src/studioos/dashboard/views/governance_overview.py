@@ -2,11 +2,11 @@
 Data comes from `o.security.governance`, which limits everything to the projects the signed-in operator may view."""
 import streamlit as st
 
-from ..components.ui import current_principal, md_escape, table
+from ..components.ui import page_header, current_principal, md_escape, table
 
 
 def render(o) -> None:
-    st.header("Governance Overview")
+    page_header("Governance Overview")
     st.caption("Read-only summary. Decide approvals on 'Governance and Approvals'; manage budgets on 'Budget and Finance'.")
     principal = current_principal(o)
     if principal is None:

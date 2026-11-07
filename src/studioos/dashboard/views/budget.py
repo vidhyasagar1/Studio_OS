@@ -1,12 +1,12 @@
 import streamlit as st
 
 from ...core.models import ALLOWED_CURRENCIES, BudgetCategory
-from ..components.ui import need_actor, project_picker, run_action, table
+from ..components.ui import page_header, need_actor, project_picker, run_action, table
 from . import _budget_controls
 
 
 def render(o) -> None:
-    st.header("Budget Management")
+    page_header("Budget Management")
     st.caption("Every actual expenditure needs: an approved budget with headroom, a matching single-use approval "
                "(project + maximum amount + currency), a unique reference, and an authorized signed-in recorder. "
                "There is no override. Rejected attempts are recorded.")

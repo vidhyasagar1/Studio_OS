@@ -9,11 +9,11 @@ import streamlit as st
 
 from ...core.exceptions import StudioOSError
 from ...core.identity import ROLES, Permission
-from ..components.ui import badge, current_principal, md_escape, plain, run_action, table
+from ..components.ui import page_header, badge, current_principal, md_escape, plain, run_action, table
 
 
 def render(o) -> None:
-    st.header("Security and Access")
+    page_header("Security and Access")
     principal = current_principal(o)
     if principal is None:
         st.info("Sign in (sidebar) to see project access and security information.")

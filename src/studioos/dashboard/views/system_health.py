@@ -2,11 +2,11 @@
 Read-only; needs a signed-in human. No credential, key or secret value is ever shown (booleans and file names only)."""
 import streamlit as st
 
-from ..components.ui import current_principal, md_escape, table
+from ..components.ui import page_header, current_principal, md_escape, table
 
 
 def render(o) -> None:
-    st.header("System Health")
+    page_header("System Health")
     principal = current_principal(o)
     if principal is None:
         st.info("Sign in (sidebar) to see system health.")

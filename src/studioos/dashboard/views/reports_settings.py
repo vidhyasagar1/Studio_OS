@@ -1,12 +1,12 @@
 """Reports and Settings: persisted-data reports, release readiness, provider status and system configuration."""
 import streamlit as st
 
-from ..components.ui import md_escape, project_picker, table
+from ..components.ui import page_header, md_escape, project_picker, table
 from . import quality, settings
 
 
 def render(o) -> None:
-    st.header("Reports and Settings")
+    page_header("Reports and Settings")
     tabs = st.tabs(["Progress", "Agent execution", "QA", "Budget", "Release readiness", "Providers", "System"])
     with tabs[0]:
         _progress(o)

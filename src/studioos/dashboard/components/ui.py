@@ -10,6 +10,7 @@ approval subjects written by agents, memory text, AI output). Therefore:
 from __future__ import annotations
 
 import re
+import time
 from typing import Callable, Optional
 
 import streamlit as st
@@ -23,8 +24,33 @@ CSS = """
 <style>
 .block-container {padding-top: 1.6rem; max-width: 1400px;}
 div[data-testid="stMetric"] {background:#161B26; border:1px solid #262D3D; border-radius:12px; padding:12px 16px;}
+div[data-testid="stMetricLabel"] {opacity:.8;}
+div[data-testid="stExpander"] {border-radius:10px;}
+div[data-testid="stForm"] {border-radius:12px; padding:1rem 1.2rem;}
+div.stButton > button, div[data-testid="stFormSubmitButton"] > button {border-radius:8px; font-weight:600;}
+div.stButton > button:disabled {opacity:.45;}
+h2 {padding-bottom:.2rem;}
 </style>
 """
+
+PAGE_HELP = {
+    "Agent Workforce": "Who is on the team, what each agent may do, and their messages. Agents are definitions, not running AIs.",
+    "Approval Center": "Decisions that need a verified human. Nothing gated proceeds without an approval here.",
+    "Budget Management": "Budgets, reservations and recorded spend. Spend needs headroom plus a scoped approval.",
+    "Governance Overview": "What is waiting on a human across the projects you can see.",
+    "Studio Memory": "Shared knowledge. Human-verified entries are authoritative; AI-written entries stay unverified.",
+    "Production and Unity": "Assets, build runs, deliverables and release plans. Nothing is published automatically.",
+    "Projects": "Create projects and manage who can access them.",
+    "Quality Reports": "Test and review evidence for deliverables.",
+    "Reports and Settings": "Generated reports and read-only configuration.",
+    "Security and Access": "Operators, sign-in failures, permission denials and project membership.",
+    "Settings": "Read-only configuration. Secrets are never shown.",
+    "Scheduler and Studio Director": "Plan and run work step by step. The scheduler is sequential; the director only proposes.",
+    "System Health": "Database, backups, audit chain and component checks.",
+    "Task Management": "Create tasks, submit them, assign agents and track progress. Sign in (sidebar) to make changes.",
+    "Workflow Management": "Multi-stage workflows and their runs.",
+}
+
 
 BADGE_COLORS = {"completed": "green", "failed": "red", "cancelled": "gray", "blocked": "orange",
                 "in_progress": "blue", "review": "violet", "active": "green", "inactive": "gray",
@@ -56,6 +82,16 @@ def badge(text: object) -> None:
 
 def heading(text: object, level: int = 3) -> None:
     {1: st.title, 2: st.header, 3: st.subheader}.get(level, st.subheader)(md_escape(text))
+
+
+def page_header(title: str) -> None:
+    """Consistent page title with a one-line purpose, so every page explains itself."""
+    st.header(title)
+    flash = st.session_state.pop("_flash", None)
+    if flash and time.monotonic() - flash[1] < 5:                # the rerun that follows a successful action is immediate
+        st.success(md_escape(flash[0], 200))
+    if title in PAGE_HELP:
+        st.caption(PAGE_HELP[title])
 
 
 def plain(text: object, empty: str = "(none)") -> None:
@@ -108,6 +144,7 @@ def run_action(fn: Callable[[], object], success: str = "Done.") -> bool:
         st.error(md_escape(e, 500))
         return False
     st.success(success)
+    st.session_state["_flash"] = (success, time.monotonic())     # re-shown after the immediate st.rerun() that callers do
     return True
 
 
@@ -134,13 +171,34 @@ def visible_projects(o) -> list[Project]:
     return [p for p in projects if p.id in ids]
 
 
+def select_obj(label, options, key, format_func=str, **kw):
+    """selectbox over objects that keeps the selection by stable id.
+
+    Passing objects straight to st.selectbox resets the choice to the first entry whenever the chosen object changes
+    (e.g. after a status change), because the old option no longer compares equal. Falls back to a plain selectbox for
+    options without an id."""
+    options = list(options)
+
+    def ident(x):
+        if x is None:
+            return None
+        if isinstance(x, dict):
+            return x.get("id")
+        return getattr(x, "id", None)
+    ids = [ident(x) for x in options]
+    if any(i is None and x is not None for i, x in zip(ids, options)) or len(set(ids)) != len(ids):
+        return st.selectbox(label, options, key=key, format_func=format_func, **kw)
+    by = dict(zip(ids, options))
+    return by[st.selectbox(label, ids, key=key, format_func=lambda i: format_func(by[i]), **kw)]
+
+
 def project_picker(o, key: str, allow_all: bool = False) -> Optional[Project]:
     projects = visible_projects(o)
     if not projects:
         st.info("No projects are visible to you. Create one on the Projects page, or ask a project owner for access.")
         return None
     options: list = ([None] if allow_all else []) + projects
-    chosen = st.selectbox(
+    chosen = select_obj(
         "Project", options, key=key,
         format_func=lambda p: "All projects" if p is None else f"{'[DEMO] ' if p.is_demo else ''}#{p.id} {p.name}"[:120])
     demo_banner(chosen)

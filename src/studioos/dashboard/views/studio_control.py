@@ -5,12 +5,12 @@ import streamlit as st
 
 from ...core.exceptions import StudioOSError
 
-from ..components.ui import badge, current_principal, md_escape, need_actor, plain, project_picker, run_action, table
+from ..components.ui import page_header, select_obj, badge, current_principal, md_escape, need_actor, plain, project_picker, run_action, table
 from . import _director_plans
 
 
 def render(o) -> None:
-    st.header("Scheduler and Studio Director")
+    page_header("Scheduler and Studio Director")
     st.caption("The Director plans from keyword rules (no AI model). The scheduler runs one eligible task at a time, "
                "only inside the project's execution mode, under every approval gate; output goes to human review.")
     project = project_picker(o, "sc_proj")
@@ -84,7 +84,7 @@ def _plan(o, project, actor) -> None:
     table([{"run": r.id, "workflow": r.workflow_id, "status": r.status.value, "mode": r.mode} for r in runs],
           "No workflow runs for this project.")
     if runs and actor:
-        run = st.selectbox("Run", runs, key="sc_run", format_func=lambda r: f"#{r.id} {r.workflow_id} [{r.status.value}]")
+        run = select_obj("Run", runs, key="sc_run", format_func=lambda r: f"#{r.id} {r.workflow_id} [{r.status.value}]")
         prog = o.workflows.progress(run.id)
         st.progress(prog["percent"] / 100, text=f"{prog['completed']}/{prog['total']} stages completed")
         ops = [("Start", lambda: o.workflows.start(run.id, actor)), ("Pause", lambda: o.workflows.pause(run.id, actor)),
@@ -159,7 +159,7 @@ def _assignments(o, project, actor) -> None:
           "No open tasks.")
     if not (actor and tasks):
         return
-    t = st.selectbox("Task", tasks, key="sc_as_task", format_func=lambda x: f"#{x.id} {x.title}"[:90])
+    t = select_obj("Task", tasks, key="sc_as_task", format_func=lambda x: f"#{x.id} {x.title}"[:90])
     agents = [a.id for a in o.agents.list()]
     agent = st.selectbox("Agent", agents, key="sc_as_agent")
     reason = st.text_input("Reason (required when reassigning)", key="sc_as_reason")
@@ -182,7 +182,7 @@ def _recovery(o, project, actor) -> None:
     candidates = (o.tasks.list_tasks(project_id=project.id, status=TaskStatus.FAILED, principal=current_principal(o))
                   + o.tasks.list_tasks(project_id=project.id, status=TaskStatus.IN_PROGRESS, principal=current_principal(o)))
     if candidates:
-        t = st.selectbox("Inspect a task", candidates, key="sc_rc_task",
+        t = select_obj("Inspect a task", candidates, key="sc_rc_task",
                          format_func=lambda x: f"#{x.id} {x.title} [{x.status.value}]"[:90])
         info = o.recovery.inspect_failed_task(t.id)
         badge(info["status"])

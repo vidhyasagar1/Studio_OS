@@ -1,12 +1,12 @@
 import streamlit as st
 
 from ...core.models import AgentStatus
-from ..components.ui import badge, demo_notice, md_escape, need_actor, plain, run_action, table
+from ..components.ui import page_header, select_obj, badge, demo_notice, md_escape, need_actor, plain, run_action, table
 from . import _messages
 
 
 def render(o) -> None:
-    st.header("Agent Workforce")
+    page_header("Agent Workforce")
     st.caption("An agent is a registered role definition (mission, permissions, instructions). "
                "It is not a running AI; work is executed through the Execution flow and attributed honestly.")
     demo_notice(o)
@@ -27,7 +27,7 @@ def render(o) -> None:
                "autonomously. Provider availability is under Reports and Settings.")
     if not shown:
         return
-    sel = st.selectbox("Agent", shown, format_func=lambda a: f"{a.name} ({a.id})", key="ag_sel")
+    sel = select_obj("Agent", shown, format_func=lambda a: f"{a.name} ({a.id})", key="ag_sel")
     st.subheader(md_escape(sel.name))
     badge(sel.status.value)
     st.markdown("**Mission:** " + md_escape(sel.mission, 600))

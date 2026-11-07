@@ -32,6 +32,16 @@ def _task(r: sqlite3.Row) -> Task:
     return Task(**d)
 
 
+
+def _enum(cls, value, what: str):
+    """Convert to an enum, raising the application's ValidationFailed (not a bare ValueError) for unknown values."""
+    try:
+        return cls(value)
+    except ValueError:
+        raise ValidationFailed(f"invalid {what} {str(value)[:40]!r}; expected one of "
+                               f"{', '.join(m.value for m in cls)}") from None
+
+
 class TaskManager:
     def __init__(self, conn: sqlite3.Connection, registry, audit=None, approvals=None, events=None,
                  identity=None):
@@ -133,6 +143,7 @@ class TaskManager:
         self.get_project(project_id)
         self._authorize(project_id, actor, "task.create")
         validate_text_fields(title, description)
+        _enum(TaskPriority, priority, "priority")
         criteria = clean_list(acceptance_criteria, "acceptance criteria")
         delivs = clean_list(deliverables, "deliverables")
         due = normalize_due_date(due_date)
@@ -144,7 +155,7 @@ class TaskManager:
                 """INSERT INTO tasks (project_id,title,description,priority,assignee_agent_id,
                    acceptance_criteria,deliverables,due_date,approval_category,created_at,updated_at)
                    VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
-                (project_id, title.strip(), description, TaskPriority(priority).value, assignee_agent_id,
+                (project_id, title.strip(), description, _enum(TaskPriority, priority, 'priority').value, assignee_agent_id,
                  json.dumps(criteria), json.dumps(delivs), due,
                  approval_category.value if approval_category else None, now, now))
             self.conn.execute(
@@ -242,7 +253,7 @@ class TaskManager:
         validate_text_fields(new["title"], new["description"])
         sets = {
             "title": new["title"].strip(), "description": new["description"],
-            "priority": TaskPriority(new["priority"]).value,
+            "priority": _enum(TaskPriority, new["priority"], "priority").value,
             "acceptance_criteria": json.dumps(clean_list(new["acceptance_criteria"], "acceptance criteria")),
             "deliverables": json.dumps(clean_list(new["deliverables"], "deliverables")),
             "due_date": normalize_due_date(new["due_date"]),
@@ -321,7 +332,7 @@ class TaskManager:
         * review outcomes (completed / revision_required) need a VERIFIED human with review_tasks
         * starting a gated task consumes a valid, unrevoked approval of the task's category
         """
-        new = TaskStatus(new)
+        new = _enum(TaskStatus, new, "status")
         task = self._get_task(task_id)
         review_outcome = task.status == TaskStatus.REVIEW and new in (TaskStatus.COMPLETED, TaskStatus.REVISION_REQUIRED)
         if review_outcome:
@@ -541,7 +552,7 @@ class TaskManager:
         return result
 
     def set_priority(self, task_id: int, priority: TaskPriority, actor: Actor) -> Task:
-        return self.update_task(task_id, actor, priority=TaskPriority(priority))
+        return self.update_task(task_id, actor, priority=_enum(TaskPriority, priority, "priority"))
 
     def archive_task(self, task_id: int, principal: Principal, reason: str) -> Task:
         """Soft-delete a FINISHED task (completed / cancelled / failed). Needs a verified human; nothing is erased."""

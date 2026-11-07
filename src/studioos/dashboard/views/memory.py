@@ -8,14 +8,14 @@ import streamlit as st
 from ...core.exceptions import StudioOSError
 from ...core.models import MemoryScope
 from ...memory.memory_manager import CATEGORIES
-from ..components.ui import (badge, current_principal, md_escape, need_actor, plain, run_action, table,
+from ..components.ui import (page_header, select_obj, badge, current_principal, md_escape, need_actor, plain, run_action, table,
                              visible_projects)
 
 STATUSES = ["unverified", "agent_generated", "human_reviewed", "human_verified", "superseded"]
 
 
 def render(o) -> None:
-    st.header("Studio Memory")
+    page_header("Studio Memory")
     st.caption("Versioned knowledge with provenance. Project memory is isolated per project (and per membership); "
                "agent-written content stays 'agent_generated' until a human reviews it, and only a human with "
                "verify_memory can make it authoritative.")
@@ -27,13 +27,13 @@ def render(o) -> None:
         if not projects:
             st.info("No projects are visible to you.")
             return
-        project_id = st.selectbox("Project", projects, key="mem_proj", format_func=lambda p: f"#{p.id} {p.name}").id
+        project_id = select_obj("Project", projects, key="mem_proj", format_func=lambda p: f"#{p.id} {p.name}").id
     elif scope == "agent":
         agents = o.agents.list()
         if not agents:
             st.info("No agents registered.")
             return
-        agent_id = st.selectbox("Agent", agents, key="mem_agent", format_func=lambda a: a.id).id
+        agent_id = select_obj("Agent", agents, key="mem_agent", format_func=lambda a: a.id).id
     actor = need_actor(o)
 
     tabs = st.tabs(["Browse and search", "Entry", "Conflicts"])
@@ -87,7 +87,7 @@ def _entry(o, scope, entries, project_id, agent_id, actor) -> None:
     if not entries:
         st.caption("Select a scope with entries to inspect one.")
         return
-    e = st.selectbox("Entry", entries, key="mem_sel",
+    e = select_obj("Entry", entries, key="mem_sel",
                      format_func=lambda x: f"#{x.id} {x.category}/{x.key} [{x.verification_status.value}]")
     st.markdown(f"**{md_escape(e.title or e.key)}** v{e.version}")
     badge(e.verification_status.value)
@@ -122,7 +122,7 @@ def _entry(o, scope, entries, project_id, agent_id, actor) -> None:
     others = [x for x in entries if x.id != e.id and x.verification_status.value != "superseded"]
     if others and status != "superseded":
         with st.expander("Supersede this entry (needs verify_memory)"):
-            repl = st.selectbox("Replacement entry", others, key="mem_repl",
+            repl = select_obj("Replacement entry", others, key="mem_repl",
                                 format_func=lambda x: f"#{x.id} {x.category}/{x.key}")
             note = st.text_input("Why", key="mem_sup_note")
             if st.button("Supersede", key="mem_supersede"):

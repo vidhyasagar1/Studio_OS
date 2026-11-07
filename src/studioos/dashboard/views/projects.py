@@ -3,12 +3,12 @@ import streamlit as st
 from ...core.exceptions import StudioOSError
 from ...studio.projects import MODES, STAGES
 from ...governance.project_access import ROLES
-from ..components.ui import (badge, current_principal, demo_banner, md_escape, need_actor, operator_or_none, plain,
+from ..components.ui import (page_header, select_obj, badge, current_principal, demo_banner, md_escape, need_actor, operator_or_none, plain,
                              run_action, table, visible_projects)
 
 
 def render(o) -> None:
-    st.header("Projects")
+    page_header("Projects")
     projects = visible_projects(o)
     rows = []
     for p in projects:
@@ -36,7 +36,7 @@ def render(o) -> None:
                     st.rerun()
     if not projects:
         return
-    p = st.selectbox("Open project", projects, key="pj_sel", format_func=lambda x: f"#{x.id} {x.name}")
+    p = select_obj("Open project", projects, key="pj_sel", format_func=lambda x: f"#{x.id} {x.name}")
     demo_banner(p)
     st.subheader(md_escape(p.name))
     badge(p.status)

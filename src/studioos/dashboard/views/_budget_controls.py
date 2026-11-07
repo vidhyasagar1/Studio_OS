@@ -6,7 +6,7 @@ from __future__ import annotations
 import streamlit as st
 
 from ...core.models import BudgetCategory
-from ..components.ui import md_escape, run_action, table
+from ..components.ui import select_obj, md_escape, run_action, table
 
 
 def render(o, project, actor, currency: str) -> None:
@@ -45,7 +45,7 @@ def render(o, project, actor, currency: str) -> None:
     if active:
         with st.form("bc_release"):
             st.markdown("**Release a reservation** (frees the funds; the approval stays used)")
-            res = st.selectbox("Reservation", active, key="bc_rel_sel", format_func=lambda r: f"#{r.id} {r.category.value} {r.amount} {r.currency}")
+            res = select_obj("Reservation", active, key="bc_rel_sel", format_func=lambda r: f"#{r.id} {r.category.value} {r.amount} {r.currency}")
             why = st.text_input("Reason (required)", key="bc_rel_why")
             if st.form_submit_button("Release"):
                 if run_action(lambda: o.budget.release_reservation(res.id, actor, why), "Released"):

@@ -2,11 +2,11 @@ from pathlib import Path
 
 import streamlit as st
 
-from ..components.ui import current_principal, demo_notice, need_actor, project_picker, run_action, table
+from ..components.ui import page_header, current_principal, demo_notice, need_actor, project_picker, run_action, table
 
 
 def render(o) -> None:
-    st.header("Quality Reports")
+    page_header("Quality Reports")
     st.caption("Computed from recorded facts only. 'Verified' means a named human verified an execution result.")
     project = project_picker(o, "ql_proj", allow_all=True)
     pid = project.id if project else None

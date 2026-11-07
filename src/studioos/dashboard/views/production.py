@@ -4,11 +4,11 @@ import streamlit as st
 
 from ...integrations.unity.registry import ASSET_STATUSES
 from ...production.deliverables import TYPES
-from ..components.ui import (badge, current_principal, md_escape, need_actor, plain, project_picker, run_action, table)
+from ..components.ui import (page_header, select_obj, badge, current_principal, md_escape, need_actor, plain, project_picker, run_action, table)
 
 
 def render(o) -> None:
-    st.header("Production and Unity")
+    page_header("Production and Unity")
     st.caption("Unity integration is limited to StudioOS-registered projects inside approved folders. Unity execution is "
                "disabled unless explicitly configured; nothing here publishes anything.")
     project = project_picker(o, "pr_proj")
@@ -88,7 +88,7 @@ def _assets(o, project, actor) -> None:
                 st.rerun()
     if rows:
         with st.expander("Change an asset's status"):
-            a = st.selectbox("Asset", rows, format_func=lambda x: f"#{x.id} {x.name} ({x.status})"[:100], key="as_sel")
+            a = select_obj("Asset", rows, format_func=lambda x: f"#{x.id} {x.name} ({x.status})"[:100], key="as_sel")
             new = st.selectbox("New status", ASSET_STATUSES, key="as_new")
             loc = st.text_input("File location inside the Unity project (needed for 'imported')", key="as_loc")
             if st.button("Apply", key="as_apply"):
@@ -112,7 +112,7 @@ def _runs(o, project, actor) -> None:
         if not open_tasks:
             st.info("Create an open task for this project first: every Unity run must belong to a task.")
         else:
-            task = st.selectbox("Task this run belongs to", open_tasks, key="ru_task",
+            task = select_obj("Task this run belongs to", open_tasks, key="ru_task",
                                 format_func=lambda x: f"#{x.id} {x.title}"[:100])
             c1, c2 = st.columns(2)
             if c1.button("Run build (Windows64, Release)", key="ru_build"):
@@ -149,7 +149,7 @@ def _deliverables(o, project, actor) -> None:
                     st.rerun()
     if not items:
         return
-    d = st.selectbox("Open deliverable", items, format_func=lambda x: f"#{x.id} {x.title} [{x.status}]"[:100], key="dl_sel")
+    d = select_obj("Open deliverable", items, format_func=lambda x: f"#{x.id} {x.title} [{x.status}]"[:100], key="dl_sel")
     badge(d.status)
     for v in o.deliverables.versions(d.id):
         with st.expander(f"Version {v.version} by {md_escape(v.author)} ({v.author_type})"):
@@ -197,7 +197,7 @@ def _release(o, project, actor) -> None:
                 st.rerun()
     if not plans:
         return
-    plan = st.selectbox("Release plan", plans, format_func=lambda p: f"{p.version} [{p.status}]", key="rl_sel")
+    plan = select_obj("Release plan", plans, format_func=lambda p: f"{p.version} [{p.status}]", key="rl_sel")
     ready = o.releases.readiness(plan.id)
     (st.success if ready["ready"] else st.error)("Ready for candidate" if ready["ready"] else "Not ready")
     for b in ready["blockers"]:
@@ -211,7 +211,7 @@ def _release(o, project, actor) -> None:
     if actor:
         runs = [r for r in o.unity_runner.runs(project.id, "build") if r.status == "succeeded"]
         if runs:
-            r = st.selectbox("Attach a verified build", runs, format_func=lambda x: f"run #{x.id} {x.finished_at}", key="rl_run")
+            r = select_obj("Attach a verified build", runs, format_func=lambda x: f"run #{x.id} {x.finished_at}", key="rl_run")
             if st.button("Attach build", key="rl_attach"):
                 if run_action(lambda: o.releases.attach_build(plan.id, r.id, actor), "Build attached"):
                     st.rerun()

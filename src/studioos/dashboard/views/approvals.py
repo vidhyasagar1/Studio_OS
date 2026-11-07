@@ -3,11 +3,11 @@ import streamlit as st
 from ...core.models import ActionCategory, ApprovalStatus
 from ...governance.approval_manager import SCOPED_CATEGORIES
 from ...governance.policy_manager import POLICY_TABLE
-from ..components.ui import badge, md_escape, need_actor, plain, run_action, table, visible_projects
+from ..components.ui import page_header, select_obj, badge, md_escape, need_actor, plain, run_action, table, visible_projects
 
 
 def render(o) -> None:
-    st.header("Approval Center")
+    page_header("Approval Center")
     st.caption("Only a signed-in, authorized human can decide or revoke. Agents, system identities and typed names "
                "are refused. Approvals are single-use, category-specific, scoped (spend) and expire.")
     actor = need_actor(o)
@@ -40,7 +40,7 @@ def render(o) -> None:
             subject = st.text_input("Subject", key="ap_subject")
             details = st.text_area("Details", key="ap_details")
             projects = visible_projects(o)
-            proj = st.selectbox("Project (spend approvals)", [None] + projects, key="ap_proj",
+            proj = select_obj("Project (spend approvals)", [None] + projects, key="ap_proj",
                                 format_func=lambda p: "-" if p is None else f"#{p.id} {p.name}"[:80])
             evidence = st.text_area("Evidence references (one per line)", key="ap_evidence")
             amount = st.number_input("Maximum amount (spend / budget-change approvals)", min_value=0.0, step=1.0, key="ap_amount")
@@ -63,7 +63,7 @@ def render(o) -> None:
     approved = [a for a in rows if a.status == ApprovalStatus.APPROVED and not a.revoked]
     if actor and approved:
         with st.expander("Revoke an approval"):
-            sel = st.selectbox("Approval", approved, key="ap_rev_sel", format_func=lambda a: f"#{a.id} {a.subject}"[:90])
+            sel = select_obj("Approval", approved, key="ap_rev_sel", format_func=lambda a: f"#{a.id} {a.subject}"[:90])
             reason = st.text_input("Reason", key="ap_rev_reason")
             if st.button("Revoke", key="ap_rev"):
                 if run_action(lambda: o.approvals.revoke(sel.id, actor, reason), "Revoked"):

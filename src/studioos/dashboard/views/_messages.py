@@ -5,7 +5,7 @@ from __future__ import annotations
 import streamlit as st
 
 from ...core.exceptions import StudioOSError
-from ..components.ui import current_principal, md_escape, plain, table
+from ..components.ui import select_obj, current_principal, md_escape, plain, table
 
 
 def render(o, agent) -> None:
@@ -25,6 +25,6 @@ def render(o, agent) -> None:
         table([{"id": m.id, "kind": m.kind, "from": m.from_agent, "to": m.to_agent, "project": m.project_id, "task": m.task_id,
                 "subject": m.subject, "at": m.created_at} for m in rows], "Nothing visible to you.")
         if rows:
-            pick = st.selectbox("Read a message", rows, key=f"msg_{direction}_{agent.id}",
+            pick = select_obj("Read a message", rows, key=f"msg_{direction}_{agent.id}",
                                 format_func=lambda m: f"#{m.id} {m.kind}: {m.subject}"[:100])
             plain(pick.body)

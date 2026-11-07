@@ -1,11 +1,11 @@
 import streamlit as st
 
-from ..components.ui import badge, need_actor, project_picker, run_action, table
+from ..components.ui import page_header, select_obj, badge, need_actor, project_picker, run_action, table
 from . import _run_outcomes
 
 
 def render(o) -> None:
-    st.header("Workflow Management")
+    page_header("Workflow Management")
     st.caption("Workflows generate and track tasks. Planning-only runs cannot start stages. "
                "Nothing paid or external is ever triggered.")
     project = project_picker(o, "wf_proj")
@@ -15,7 +15,7 @@ def render(o) -> None:
     with st.expander("Initialize a workflow run"):
         actor = need_actor(o)
         defs = o.workflow_registry.list()
-        wf = st.selectbox("Workflow", defs, key="wf_def", format_func=lambda w: f"{w.id} v{w.version} ({len(w.stages)} stages)")
+        wf = select_obj("Workflow", defs, key="wf_def", format_func=lambda w: f"{w.id} v{w.version} ({len(w.stages)} stages)")
         mode = st.selectbox("Mode", ["planning_only", "manual_execution"], key="wf_mode")
         if st.button("Initialize run", key="wf_init") and actor and wf:
             if run_action(lambda: o.workflows.initialize(wf.id, project.id, actor, mode), "Run initialized"):
@@ -28,7 +28,7 @@ def render(o) -> None:
     if not runs:
         st.info("No workflow runs for this project.")
         return
-    run = st.selectbox("Run", runs, key="wf_run", format_func=lambda r: f"#{r.id} {r.workflow_id} [{r.status.value}]")
+    run = select_obj("Run", runs, key="wf_run", format_func=lambda r: f"#{r.id} {r.workflow_id} [{r.status.value}]")
     prog = o.workflows.progress(run.id)
     badge(prog["status"])
     st.caption(f"Mode: {prog['mode']}")

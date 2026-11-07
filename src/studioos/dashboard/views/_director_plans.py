@@ -9,7 +9,7 @@ import streamlit as st
 from ...core.exceptions import StudioOSError, ValidationFailed
 from ...core.models import ProviderStatus
 from ...studio.director import StructuredObjective
-from ..components.ui import current_principal, md_escape, plain, run_action, table
+from ..components.ui import select_obj, current_principal, md_escape, plain, run_action, table
 
 
 def _lines(text: str) -> list[str]:
@@ -69,7 +69,7 @@ def _form(o, project, actor) -> None:
 
 
 def _detail(o, principal, actor, plans) -> None:
-    sel = st.selectbox("Plan", plans, key="dp_sel", format_func=lambda p: f"#{p['id']} [{p['status']}] {p['plan']['workflow_id']}")
+    sel = select_obj("Plan", plans, key="dp_sel", format_func=lambda p: f"#{p['id']} [{p['status']}] {p['plan']['workflow_id']}")
     try:
         full = o.director.get_plan(sel["id"], principal)
     except StudioOSError as e:
