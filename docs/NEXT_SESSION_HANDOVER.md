@@ -1,27 +1,25 @@
-# Next session handover (updated after every work package)
+# Next session handover
 
-Branch `develop`, remote `origin` (https://github.com/vidhyasagar1/Studio_OS.git). Authorized: normal commits and pushes to `develop`
-after verification. Never: force push, destructive git, `main`, secrets, paid/external calls, deleting user data or projects.
+Branch `develop`, remote `origin` (https://github.com/vidhyasagar1/Studio_OS.git). Authorized: normal commits and pushes to `develop` after
+verification. Never: force push, destructive git, `main`, secrets, paid/external calls, deleting user data or projects.
 
-## Completed and pushed (see `FINAL_IMPLEMENTATION_REPORT.md` for evidence)
-WP1-WP7: audit, central authorization, audit integrity, legacy project transition, integer money (schema 18), encrypted backups
-(DPAPI), real AI provider clients with bounded activation (schema 19; mock-tested only).
-WP8: real Unity validation on a disposable game.
-WP9: Studio Director plans (rule-based, AI-assisted proposals, human approval), outcome-based branching with bounded rework, checkpoints (schema 20).
-WP10: dashboard completion (stored plans, outcomes, budget limits/reservations, backups, messages; role matrix tests).
-WP11: Windows operations (start/stop/status/backup/restore scripts, INSTALLATION.md, real-script tests).
-WP12: performance and reliability (regex DoS fix, thread-safe connection, race and crash tests, PERFORMANCE.md).
+## State
+All fifteen work packages of the final completion campaign are done, committed and pushed (see `FINAL_IMPLEMENTATION_REPORT.md`: status table,
+final verification, commit list, defects found, limits). Schema 20. Final regression: 1,039 passed, 15 skipped, 0 failed; browser 9 passed;
+real Unity 17/17.
 
-## Remaining, in order
-WP12 performance and reliability - WP13 full test campaign -
-WP14 documentation set - WP15 final regression, push, verification, final report.
+## Nothing is half-done. Open inputs (not blockers for the delivered scope)
+1. A first live AI request: needs an API key and written authorization (`AI_PROVIDER_SETUP.md`, `tests/live/test_live_providers.py`).
+2. Portable backups: needs an approved cryptography library (`BACKUP_RESTORE.md`, `ROADMAP.md`).
+3. Deeper Unity validation: another patch version, IL2CPP, a real game project (`UNITY_INTEGRATION.md`).
+4. See `ROADMAP.md` for the rest.
 
 ## How to resume
 1. `git fetch origin && git status` (expect clean and in sync with `origin/develop`).
-2. Read `docs/FINAL_IMPLEMENTATION_REPORT.md` section 1 (status table) and continue with the first work package not marked implemented.
-3. Full suite: `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="src;." .venv\Scripts\python.exe -m pytest -q -p no:cacheprovider -rs` (about 10 min);
+2. Full suite: `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="src;." .venv\Scripts\python.exe -m pytest -q -p no:cacheprovider -rs` (about 12 min);
    browser suite: set `STUDIOOS_BROWSER_TESTS=1` and run `tests/browser`. Never import `studioos.dashboard.app` in a script.
-4. Real-Unity validation (3 min, opt-in): `.venv\Scripts\python.exe -m tests.live.unity_real_game --workdir <new empty scratch folder>`.
+3. Real-Unity validation (3 min, opt-in): `.venv\Scripts\python.exe -m tests.live.unity_real_game --workdir <new empty scratch folder>`.
+4. Operate: `docs/INSTALLATION.md` (scripts), `docs/OPERATIONAL_RUNBOOK.md`.
 
 ---
 
