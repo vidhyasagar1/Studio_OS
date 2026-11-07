@@ -1,0 +1,23 @@
+[project]
+name = "studioos"
+version = "0.1.0"
+description = "StudioOS - AI-assisted indie game studio operating system"
+requires-python = ">=3.11"
+dependencies = ["pydantic>=2", "PyYAML>=6", "streamlit>=1.30"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+# Coverage is NOT measured by default (pytest-cov/coverage are not project dependencies).
+# To measure locally, with permission to install:  pip install pytest-cov ; pytest --cov=studioos
+[tool.coverage.run]
+source = ["studioos"]
+branch = true
+omit = ["*/dashboard/app.py"]
+
+[tool.coverage.report]
+show_missing = true
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

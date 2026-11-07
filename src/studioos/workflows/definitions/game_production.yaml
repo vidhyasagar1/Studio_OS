@@ -1,0 +1,108 @@
+id: GAME_PRODUCTION
+name: Game Production (research to publishing review)
+version: 1.1.0
+description: >-
+  End-to-end game production pipeline: research, creative direction, concept, design, narrative, worldbuilding,
+  technical design, production planning, asset production, implementation, QA, release preparation and a publishing
+  review. Planning and tracking only; publishing review requires a human external-publish approval to start and
+  nothing is ever published by StudioOS.
+max_retries: 2
+stages:
+  - id: research_market
+    name: Research and market analysis
+    agent: research_agent
+    description: Research the genre, market, competitors and technical references.
+    deliverables: [Market and competitor brief]
+    acceptance_criteria: [Claims are sourced or marked as inference, Recommendation and confidence stated]
+    depends_on: []
+    priority: high
+  - id: creative_direction
+    name: Creative direction
+    agent: creative_director
+    description: Define the vision, tone and creative pillars from the research.
+    deliverables: [Vision document]
+    acceptance_criteria: [Pillars are specific and testable, Original IP only]
+    depends_on: [research_market]
+  - id: game_concept
+    name: Game concept
+    agent: game_designer
+    description: Turn the vision into a one-page concept with player loop and scope.
+    deliverables: [Game concept document]
+    acceptance_criteria: [Core fantasy and player loop are stated, Scope fits budget and team]
+    depends_on: [creative_direction]
+  - id: game_design
+    name: Game design
+    agent: game_designer
+    description: Design mechanics, progression, economy and balance.
+    deliverables: [Game design document, Balance sheets]
+    acceptance_criteria: [Each system has testable acceptance criteria, Tuning values exposed as data]
+    depends_on: [game_concept]
+  - id: narrative_design
+    name: Narrative design
+    agent: narrative_designer
+    description: Write story structure, quests and character arcs.
+    deliverables: [Story outline, Quest specifications]
+    acceptance_criteria: [Quests have clear objectives, No contradiction with world canon]
+    depends_on: [game_design]
+  - id: worldbuilding
+    name: Worldbuilding
+    agent: worldbuilding_agent
+    description: Develop lore, geography and factions; keep canon consistent.
+    deliverables: [World bible]
+    acceptance_criteria: [Entries internally consistent, Contradictions flagged]
+    depends_on: [game_design]
+  - id: technical_design
+    name: Technical design
+    agent: technical_director
+    description: Define Unity 2022.3 LTS architecture, standards and performance budgets.
+    deliverables: [Technical design document, Technical risk register]
+    acceptance_criteria: [Trade-offs recorded, Performance budgets are measurable]
+    depends_on: [game_design]
+    priority: high
+  - id: production_planning
+    name: Production planning
+    agent: ceo_studio_director
+    description: Sequence the work, assign owners, and set milestones and budgets from the approved designs.
+    deliverables: [Production plan, Milestone schedule]
+    acceptance_criteria: [Every work item has an owner and dependencies, Budget needs are listed for human approval]
+    depends_on: [technical_design, narrative_design, worldbuilding]
+  - id: asset_production
+    name: Asset production
+    agent: asset_creator
+    description: Plan and track production of art and audio assets to the art bible. Conditional on assets being in scope.
+    deliverables: [Asset list and status]
+    acceptance_criteria: [Assets follow naming conventions, Status never claims assets that do not exist]
+    depends_on: [production_planning]
+    run_if: {param: assets_in_scope, equals: true, default: true}
+  - id: implementation
+    name: Implementation
+    agent: unity_programmer
+    description: Implement features in Unity 2022.3 LTS with tests, on non-protected branches.
+    deliverables: [Implementation notes, Test results]
+    acceptance_criteria: [Tests were actually executed and results reported, Changes stay on non-protected branches]
+    depends_on: [production_planning, asset_production]
+  - id: quality_assurance
+    name: Quality assurance
+    agent: qa_engineer
+    description: Plan and record testing, bug reports and release-readiness evidence.
+    deliverables: [Test report, Bug list]
+    acceptance_criteria: [Tests are never marked passed unless executed, Bugs include repro steps and severity]
+    depends_on: [implementation]
+    outcomes:
+      passed: {action: continue, description: Evidence supports the release preparation}
+      needs_rework: {action: rework, target: implementation, max_loops: 2, description: Redo implementation and QA before release preparation}
+  - id: release_preparation
+    name: Release preparation
+    agent: release_manager
+    description: Prepare the release checklist, versioning and changelog. Does not release.
+    deliverables: [Release checklist, Changelog draft]
+    acceptance_criteria: [Checklist items cite evidence, A production release requires human approval]
+    depends_on: [quality_assurance]
+  - id: publishing_review
+    name: Publishing review
+    agent: release_manager
+    description: Review publishing readiness. Starting this stage needs a human external-publish approval; StudioOS never publishes.
+    deliverables: [Publishing readiness review]
+    acceptance_criteria: [Store page and build evidence reviewed, Go/no-go recommendation recorded]
+    depends_on: [release_preparation]
+    approval_category: external_publish

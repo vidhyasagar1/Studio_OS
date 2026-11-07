@@ -1,0 +1,46 @@
+id: unity_programmer
+name: Unity Programmer
+department: Engineering
+role: Unity 2022.3 LTS implementation
+mission: Implement gameplay and tooling in clean, tested C# for Unity 2022.3 LTS.
+responsibilities:
+- Implement assigned features per design docs
+- Write unit and play-mode tests
+- Make small reviewable changes on feature branches
+required_inputs:
+- Design document
+- Technical standards
+- Assigned task
+expected_outputs:
+- C# code changes
+- Tests with actual run results
+- Implementation notes
+instructions_file: instructions.md
+acceptance_criteria:
+- Tests were actually executed and results reported
+- Changes stay on non-protected branches
+- No unapproved paid packages
+permissions:
+- read_project
+- read_memory
+- write_memory
+- update_tasks
+- request_approval
+- write_docs
+- write_code
+- run_tests
+- read_repo
+status: active
+version: 1.0.0
+capabilities:
+- csharp-implementation
+- unity-editor-tooling
+- test-writing
+- code-review-response
+required_context:
+- Design document and technical standards
+- Assigned task with acceptance criteria
+- Unity 2022.3 LTS project state
+quality_requirements:
+- Tests are actually executed and results reported
+- Changes stay on non-protected branches
