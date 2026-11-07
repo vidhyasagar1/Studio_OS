@@ -43,7 +43,7 @@ sensitive domains). **Anything not configured is denied.**
 | `task.schedule` | project active, agent ready, valid gate for gated tasks | `Scheduler` |
 | `spending.record`, `spending.reserve` | verified human with `record_expenditure`; project active | `BudgetManager` |
 | `budget.change` | `approve_budget`; a revision needs an approval | `BudgetManager.set_approved_budget` |
-| `provider.use` | provider `AVAILABLE`; external providers need `external_api_activation` | *evaluate-only* (the adapter checks provider status itself) |
+| `provider.use` | provider `AVAILABLE`; an external provider needs a project grant AND a live activation (unexpired, unrevoked, calls left) | `ExecutionAdapter.run` (and the per-call gate in `ProviderActivation.authorize`) |
 | `project.modify` | project active | *evaluate-only* |
 | `data.read_memory` | project/agent isolation | *evaluate-only* (isolation is enforced inside `MemoryManager` queries) |
 | `filesystem.read` | allowed roots (`FileAccessPolicy`) | *evaluate-only* (services call `FileAccessPolicy` directly) |
@@ -179,3 +179,14 @@ except where stated, not project-aware.
 **Centralized governance is still not 100%:** agent lifecycle, attestation/verification, operator/settings administration and
 definition registration rely on service-local checks, and legacy `open` projects keep global-permission-only access until an
 administrator transitions them. Studio ownership administers membership only (`project.manage_members`); it grants no other project right.
+
+
+## Added in the final campaign
+* **Project actions** (default deny, generated list in `PROJECT_PERMISSION_MATRIX.md`): `workflow.outcome` (review, human only), `director.plan`
+  (contribute, human only), `director.decide_plan` (review + `approve_requests`, human only), `director.instantiate` (operate, human only).
+* **Studio actions** (`AUTHORIZATION_INVENTORY.md`): `backup.create|verify|list|restore|retention` (restore and retention: owner only), plus the
+  operator, agent-lifecycle, settings, workflow-definition and audit actions added in WP2.
+* **Plans:** `propose_plan` -> `decide_plan` (a person with approval rights; final) -> `instantiate_plan` (once; re-checked against the current
+  definition version and blockers). **Outcomes:** `record_outcome` by a verified human with review rights; rework is bounded.
+* **Provider activation:** `request_activation` (two critical approvals) -> decided by a human -> `activate` by an owner who administers the
+  project (consumes both approvals; call budget 1-1000, lifetime <= 24 h) -> every call is gated and audited; `revoke_activation` by a project admin.

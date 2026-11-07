@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.0 - final completion campaign (schema 16 -> 20)
+- WP2 central authorization: studio actions (operators, agent lifecycle, settings, workflow definitions, audit), generated inventory with a drift test.
+- WP3 audit integrity: boundary table, HMAC checkpoints (key outside the DB), exported anchors, gap and truncation detection (schema 17).
+- WP4 legacy project transition: impact inventory, recommendations, atomic confirmed transition, failure audit.
+- WP5 integer minor-unit money with per-currency precision and a verified migration (schema 18).
+- WP6 encrypted, verified backups (Windows DPAPI), guarded restore, retention (`backup.*` actions, CLI, scripts).
+- WP7 Anthropic, OpenAI and local-model clients behind owner-approved, bounded activation and a per-call gate; mock-tested only (schema 19).
+- WP8 real Unity validation on a disposable game; failed-test counts and names recorded; MonoBehaviour file-name warning.
+- WP9 structured objectives, persisted human-approved plans, AI-assisted proposals (local providers), outcome-based branching with bounded rework, checkpoints (schema 20).
+- WP10 dashboard completion and a role matrix over every page. WP11 start/stop/status/backup/restore scripts and INSTALLATION.md.
+- WP12 fixes: quadratic compiler-log regex (170 s -> 0.3 s) and a thread-unsafe shared SQLite connection; race and hard-kill tests.
+
 ## 0.5.0 - Phase 9: security, governance and operational readiness
 - Central default-deny table of 23 project actions (`PolicyManager.authorize`) used by tasks, workflows, memory, approvals and reports; fine-grained capability matrix.
 - `principal=None` is anonymous; trusted components use infrastructure views (`core/infrastructure.py`).

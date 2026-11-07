@@ -28,11 +28,12 @@ backups with an integrity check of the newest, Unity configuration). Health need
 * Restore: stop the app, copy a backup over `data\studioos.db`, start the app (migrations only run forward). Check System Health.
 * **Before any upgrade that adds migrations, take a backup.** A failed migration rolls back completely and leaves the version unchanged.
 
-## 3. Upgrading (migrations 013-016 in Phase 9)
+## 3. Upgrading (migrations 013-020)
 1. Back up (section 2). 2. Pull the new code. 3. Start the app or run `scripts\health_check.bat`: pending migrations are applied in order,
 each all-or-nothing. 4. Verify: schema = latest, `audit:chain` OK, 0 foreign-key violations.
 What changed: 013 audit hash chain + correlation id + session registry; 014 money guards; 015 project provider permissions;
-016 audit query indexes. Audit rows written before 013 are reported as "legacy (unchained)", which is expected.
+016 audit query indexes; 017 audit boundary and checkpoints; 018 integer money (verified conversion, aborts on any difference); 019 provider activations;
+020 director plans and stage outcomes. Audit rows written before 013 are reported as "legacy (unchained)", which is expected.
 
 ## 4. Operator and access administration (Security and Access page, studio owner)
 | Task | How | Notes |
@@ -75,9 +76,10 @@ task. **Manual validation procedure** for a real project (what Phase 9 did with 
 `Unity.exe -batchmode -nographics -quit -projectPath <p> -logFile <log>` and read the log; (2) register and inspect it in StudioOS;
 (3) check `validate_build_configuration` and `validate_assets`; (4) run a build through the runner on a throwaway copy; (5) review the
 run evidence under `data\evidence\unity_runs`. Record the actual Unity version and results; never mark Unity "validated" from synthetic
-tests alone.
+tests alone. The repeatable validation on a disposable game (17 steps through StudioOS, including tests, build, smoke run and injected errors) is
+`.venv\Scripts\python.exe -m tests.live.unity_real_game --workdir <new empty folder>`; results in `UNITY_INTEGRATION.md`.
 
-## 8. Performance notes (measured on 26k audit rows, 3k tasks, 3k memory entries)
+## 8. Performance notes (current figures and limits: `PERFORMANCE.md`) (measured on 26k audit rows, 3k tasks, 3k memory entries)
 Audit query by actor ~1.9 ms, by project ~2.1 ms; `verify_chain` ~0.2 s per 26k rows (linear: expect ~8 s per million rows, so verify on
 a schedule rather than on every page view when the log is large); task list per project ~4 ms; FTS memory search ~5.6 ms; a policy
 check adds ~90 us to a task read; an audit insert costs ~740 us (dominated by the commit). System Health takes ~0.65 s (the SQLite

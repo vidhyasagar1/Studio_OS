@@ -58,37 +58,55 @@ decide their own request while another authorized approver exists (a sole eligib
 `self_decided`); project-bound decisions need project `review`; approvals are scoped, expire, are single-use and immutable (DB triggers).
 
 ## 7. Money
-Amounts are validated with `Decimal` (max 2 decimals, 0..10,000,000) and all arithmetic is done in exact integer minor units. SQLite has
-no decimal type, so columns remain `REAL` holding clean two-decimal values; migration 014 triggers refuse malformed direct writes. The
-ledger, allocations, limits and reservations are append-only. No payment processing exists.
+Amounts are stored as **integer minor units** (schema 18): `amount_minor`, `max_amount_minor`, `approved_budget_minor`. The number of decimals
+follows the currency (`currency_exponents`: USD/EUR/GBP/CAD/AUD/CHF/SEK 2, JPY 0, KWD 3; a test keeps the table equal to `core/money.py`).
+Input is converted exactly with `Decimal` and anything with more decimals than the currency allows is refused, never rounded. Insert guards
+refuse fractional, negative or over-limit values even for direct SQL; the ledger, allocations, limits and reservations are append-only. The
+migration recorded rows and totals before and after per column (`money_migration_log`) and aborts and rolls back on any difference. No payment
+processing exists.
 
 ## 8. Memory
 Trust is derived from the writing principal (no caller-controlled trust level); agent-generated memory stays untrusted until a verified
 human with `verify_memory` and project `review` verifies it; retrieved memory is data. Reads and writes are project-isolated.
 
 ## 9. Audit (`governance/audit_manager.py`)
-Append-only (triggers) with `uid`, timestamp, actor, verified flag, category, action, entity, project, result, correlation id and details
-(reasons live in details). Each new row is hash-chained to its predecessor; `verify_chain()` detects edited, deleted, reordered or
-injected rows even if the triggers are dropped. **Limits:** rows written before migration 013 are unchained; truncation of the newest rows
-is not detectable from inside the database (record the head hash in backups/health reports); the chain proves integrity, not authorship.
-Secrets are redacted by pattern and by key name (`password`, `api_key`, `token`, `session_id`, ...) before storage and in logs.
+Append-only (triggers) with `uid`, timestamp, actor, verified flag, category, action, entity, project, result, correlation id and details.
+Each new row is hash-chained to its predecessor (the database itself refuses an unhashed row). `verify_integrity()` detects edited, deleted,
+reordered or injected rows, sequence gaps and altered checkpoints even if the triggers are dropped. **Checkpoints** (event id, chain head,
+count, time, HMAC with a key stored OUTSIDE the database in `data/audit_anchor.key`) and **exported anchors** detect truncation of everything
+up to the newest checkpoint. `audit_chain_boundary` records where the chain starts: rows written before migration 013 are preserved unchanged
+and never given fabricated hashes. **Limits:** events written after the newest checkpoint can still be dropped undetected; someone holding both the
+database and the anchor key can rebuild a consistent chain; the chain proves integrity, not authorship. Secrets are redacted by pattern and by
+key name before storage and in logs.
 
 ## 10. Other boundaries
 * Filesystem: every user path goes through `PolicyManager.resolve_path` -> `FileAccessPolicy` (approved roots, traversal/junction safe).
 * Git: read-only allowlist with redaction; mutating/protected operations need approvals.
 * Unity: disabled by default; registered projects inside approved roots only; fixed editor allowlist; `shell=False`; runs tied to a task;
   success needs evidence, not just exit code 0.
-* AI providers: local providers only; **no external provider can be activated** (no client exists). An external provider additionally
-  needs a per-project grant. Capabilities, health and cost interfaces never contact a network.
+* AI providers: Anthropic, OpenAI and a loopback local model have clients, **off by default and tested against a local mock server only**.
+  An external request leaves the machine only with the master switch, an operator-supplied key, a project grant, an OWNER-consumed
+  activation (two approvals; bounded calls and lifetime), budget headroom and the per-call gate, which counts the call atomically before
+  sending and audits it without the prompt. Hosts are fixed to the two official ones; redirects are refused; keys are scrubbed from errors.
+* Backups: encrypted with Windows DPAPI (current user), in-memory snapshot (no plaintext file), checksummed manifest, verified restore,
+  explicit confirmation, atomic live replacement after a pre-restore backup, owner-only restore and retention.
+* Director plans and workflow outcomes: a plan is a stored draft that a human with approve_requests must approve and an operator must
+  instantiate; AI-assisted proposals come from local providers only and are validated against registered workflows; outcomes (skip,
+  bounded rework) are recorded by verified humans only and are append-only.
+* Concurrency: one SQLite connection is shared by all dashboard sessions; every call runs under its lock and returns a fully fetched
+  result (thread-safe), writers use `BEGIN IMMEDIATE`; a two-connection race cannot overspend a budget (tested).
 * Dashboard: backend enforcement, controls hidden when not permitted, confirmation for destructive actions, one `unsafe_allow_html`
   (static CSS), hostile-payload and real-browser tests.
 
 ## 11. Residual risks (honest list)
 1. In-process trust: any code in the process can mint system principals; there is no OS-level isolation.
-2. Unencrypted SQLite; local passphrase authentication only; no TLS (none exists); sessions end on restart.
-3. Legacy `open` projects still accept plain-string actors and global-permission-only access until transitioned.
-4. Centralized enforcement is not 100%: agent lifecycle, attestation/verification, reports, operator/settings administration and
-   workflow definition registration are authorized by service-local checks.
-5. Audit truncation and pre-013 rows are not covered by the chain.
-6. Money columns are `REAL` (guarded, but not native minor units).
-7. Real Unity validation covered a minimal probe project only; no real AI provider exists.
+2. The live SQLite database is unencrypted; backups are encrypted but bound to the Windows user profile (no key export); local passphrase
+   authentication only; no TLS (none exists; localhost only); sessions end on restart.
+3. Legacy `open` projects still accept plain-string actors and global-permission-only access until an administrator transitions them
+   (the transition has an impact report, recommendations, a dry run and an audit).
+4. Audit: events after the newest checkpoint, and an attacker holding both the database and the anchor key (see section 9).
+5. The real external AI services were never called: the clients are verified against mocks only. Costs are limited by calls, time and the
+   project budget, not by a price table; actual spend still needs a human to record it.
+6. Real Unity validation covers one patch version, Windows Mono builds and a small disposable game; a build that passes every evidence
+   check can still be unplayable (a smoke run is what proves it).
+7. Performance is measured on one machine with small data; very large databases and memory use are untested.

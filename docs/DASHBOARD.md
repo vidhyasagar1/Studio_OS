@@ -1,4 +1,4 @@
-# Dashboard (Phase 6)
+# Dashboard (Phase 6; completed in the final campaign, WP10)
 
 Streamlit, localhost only, dark theme (`.streamlit/config.toml`: charcoal/navy background, violet accent). Pages are thin: they
 call services (`o.insights`, `o.projects`, `o.unity_registry`, `o.deliverables`, `o.quality`, `o.releases`, ...). Every
@@ -43,3 +43,18 @@ Pickers, overview figures, recent decisions/audit and the approval form only inc
   is shown, and the server refuses connections on the machine's non-loopback addresses.
   Limits: one browser (Chrome), headless, 8 scenarios; no visual/layout assessment, no cross-browser or accessibility testing. Without the
   environment variable these tests are SKIPPED.
+
+
+## Controls added in WP10 (all authorized by the backend; hidden or refused for read-only roles)
+| Page | New controls |
+|---|---|
+| Scheduler and Studio Director | **Stored plans**: structured objective form, planner (rule-based or AI-assisted via a LOCAL provider), draft list, plan detail (why, blockers, gates, order of work, rough sizing), approve / reject (needs approval rights), create the run from an approved plan, parallel-batch analysis (nothing is started); **Scheduler**: bounded local autonomy step (only in `bounded_local` mode, one task per click) |
+| Workflow Management | stage outcomes (continue / skip / bounded rework) with a note, outcome history, checkpoints (record and list), workflow-definition versions and hashes, persist definitions (governance) |
+| Budget and Finance | category limits, reservations (approval id + unique reference), release with reason, per-category limit / planned / reserved / actual table; amounts typed as text and validated per currency |
+| AI Workforce | read-only agent messages, limited to projects the viewer can see |
+| Reports and Settings | AI provider setup wizard (keys are never typed in the UI), encrypted backups (create, verify, restore to a NEW file, remove old ones) |
+Already present and unchanged: memory conflicts, operator and session administration, audit integrity, log level, demo data.
+
+Role matrix (`tests/integration/test_dashboard_wp10.py`): every one of the 16 views is rendered with data for the studio owner/admin, a project-owner
+operator, a reviewer (approver), a viewer and a signed-out visitor; read-only roles see none of the mutating controls; hostile text stays inert.
+Not done: a UI to edit workflow definitions (they are files), sending agent messages (agents send them), visual/pixel review.

@@ -16,9 +16,9 @@ Dashboard (Streamlit, sign-in)  /  CLI (studio/main.py, operator auth)
  runtime   validator         (versions,     audit         (interface)    reports, events
  messaging                    runs, recovery) policy
  adapter
-                    |                          providers: deterministic (thread | process) | claude_assisted
-        core: config · database(transaction, backup) · migrations(FK-off mode) · models · identity       | external_api (DISABLED)
-              fs_policy · permissions · exceptions · logging · health                                    | local_model (NOT_CONFIGURED)
+                    |                          providers: deterministic (thread | process) | claude_assisted | external_api (legacy, always refuses)
+        core: config · database(transaction, thread-safe connection) · migrations(FK-off mode) · models · identity | local_model (loopback only)
+              fs_policy · permissions · exceptions · logging · health · money · encryption · backup_service     | anthropic / openai (off by default, gated)
                     |
         SQLite (database/migrations/001..020, 88 triggers enforce key invariants, FTS5 memory index)
 ```
@@ -79,3 +79,14 @@ actions via `authorize`) -> `ProjectAccess` roles/capabilities -> agent own-task
 anonymous caller; trusted components use `for_component(name)` views (`core/infrastructure.py`). The audit log is hash-chained and carries
 a correlation id (migration 013); sessions are persisted for revocation and inventory. Read models for the Security, Governance and
 Health pages live in `studio/security_insights.py`. Full description: `SECURITY_MODEL.md`; roles and actions: `PROJECT_PERMISSION_MATRIX.md`.
+
+
+## Added in the final campaign
+* **core/** `money.py` (exact integer minor units per currency), `encryption.py` (Windows DPAPI behind `EncryptionProvider`), `backup_service.py`
+  (encrypted verified backups, guarded restore), a thread-safe `StudioConnection` (`database.py`).
+* **providers/** `http_chat.py` (shared client: host allow-list, no redirects, bounded, secret-scrubbing, fail-closed gate), `anthropic_client.py`,
+  `openai_client.py`, `local_model.py`; `activation.py` (readiness, owner activation, per-call gate).
+* **governance/** `policy_manager.py` (project actions, studio actions, domain rules), `inventory.py` (generated authorization inventory).
+* **studio/** `director.py` (structured objectives, persisted plans, AI-assisted proposals, parallel analysis), `ops.py` (background dashboard process control).
+* **workflows/** outcome rules, `record_outcome`, checkpoints. **integrations/unity/** inspection warnings for behaviour/file-name mismatches.
+* **dashboard/views/** `_director_plans.py`, `_run_outcomes.py`, `_budget_controls.py`, `_backups.py`, `_messages.py`.

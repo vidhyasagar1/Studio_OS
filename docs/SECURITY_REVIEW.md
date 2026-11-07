@@ -128,3 +128,23 @@ administrator transitions them (plain-string actors still accepted there); agent
 administration and definition registration are service-local rather than central; audit truncation and pre-013 rows are outside the hash
 chain; money columns are `REAL` (guarded, exact arithmetic); `verify_chain` cost is linear in log size; Unity validated on a minimal probe
 project only; no real AI provider. See `SECURITY_MODEL.md` section 11.
+
+
+## Final campaign review (WP1-WP12)
+Method: each work package was designed against `SECURITY_MODEL.md`, implemented with a denial test per new action, then attacked by tests and
+measurements. Findings that changed the code:
+| Finding | Severity | Fix | Test |
+|---|---|---|---|
+| A missing principal was treated as trusted system authority in several service paths | High | `principal=None` is anonymous; trusted components use named infrastructure views | `test_phase9_authorization.py`, `test_wp2_studio_actions.py` |
+| Operator reads and a dead policy rule were unaudited / unauthorized | Medium | studio actions with default deny and audit | `test_wp2_studio_actions.py`, inventory drift test |
+| Audit truncation of the newest rows and forged checkpoints undetectable | Medium | boundary, HMAC checkpoints (key outside the DB), anchors | `test_wp3_audit_integrity.py` |
+| Money stored as REAL | Medium | integer minor units, verified migration, per-currency precision | `test_wp5_minor_units.py` |
+| A JPY approval failed on a `1000.0` threshold (decimal check) | Low | exact decimal comparison | `test_wp5_minor_units.py` |
+| Same-second restore name collision; error hidden by a closed connection; retention ordering within a second | Low | random suffix; tolerant logging; microsecond timestamps | `test_wp6_backup.py` |
+| Failing Unity tests recorded only as "exit code 2"; a build could pass every check yet crash | Medium | read the NUnit result on exit 2; warn on behaviour/file-name mismatch | `test_verification_unity.py`, real run |
+| Quadratic regex: a 10 MB crafted Unity log stalled ingestion for ~170 s | High (DoS) | anchored, bounded token | `test_wp12_reliability.py` |
+| Shared SQLite connection not thread-safe (`InterfaceError`, spurious sign-in failures under concurrent sessions) | High | every call under the connection lock, fully fetched results | `test_wp12_reliability.py` |
+Tested and held: provider keys never appear in the audit log, usage rows or any table; external providers refuse without the full chain of
+conditions; a two-connection race cannot overspend a budget; a hard-killed writer leaves the database and audit chain intact; hostile text
+is inert on every dashboard page for every role; `stop.bat` never kills a process it did not start.
+Residual risks: `SECURITY_MODEL.md` section 11. Not reviewed: any code outside this repository (Streamlit, SQLite, Unity, Windows DPAPI).

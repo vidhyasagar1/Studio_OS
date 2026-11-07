@@ -1,4 +1,15 @@
-# Phase Status (Prompts 1 and 2: Phases 2-8)
+# Phase Status
+
+## Current status (final completion campaign)
+The per-feature table with its evidence is in `PROJECT_STATUS.md` and `FINAL_IMPLEMENTATION_REPORT.md`. In short: phases 1-9 are implemented
+and tested; the campaign added integer money (schema 18), encrypted backups, provider clients (mock-tested), real-Unity validation on a
+disposable game, Studio Director plans and branching (schema 20), a completed dashboard, Windows operations, and measured performance and
+reliability fixes. Everything below this section is the **historical** record of Prompts 1-2 (Phases 2-8) and is kept unchanged; where it
+says "uncommitted", "no real AI provider" or "REAL money columns", the statement was true then and is superseded by the files above.
+
+---
+
+# Historical record: Phase Status (Prompts 1 and 2: Phases 2-8)
 
 Updated 2026-11-06. Branch `develop`, **uncommitted** (nothing was committed or pushed by this work).
 Status values: COMPLETE, PARTIALLY COMPLETE, BLOCKED, NOT STARTED. A phase is COMPLETE only when every acceptance
