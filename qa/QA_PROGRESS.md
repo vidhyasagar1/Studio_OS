@@ -22,7 +22,7 @@ Screenshots (desktop + mobile, every page, two roles) are written to `qa/evidenc
 
 ## Cross-cutting
 - Read-only users (viewer, signed-out) clicked every mutating control on every page: a database snapshot (11 counters) was unchanged. Pass.
-- Concurrency: single-use approval consumed once under 8 threads; parallel task/project creation; concurrent submit (found and fixed B9).
+- Concurrency: tasks (B9), memory (B10), budget ledger (B11) and workflow engine (B12): 24 tests, 4 defect groups found and fixed.
 
 ## Not done (honest gaps)
 - Scheduler/Director, Production/Unity and Memory create/verify, Budget set/reserve with a valid approval, Workflow stage outcomes were only render + click-all tested, not exercised end to end in the browser.

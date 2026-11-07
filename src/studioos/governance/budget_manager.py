@@ -158,6 +158,13 @@ class BudgetManager:
                                 resource=f"project:{project_id}", attrs={"revision": current is not None,
                                                                          "approval_id": approval_id})
         with transaction(self.conn):
+            # Decided above from a read taken before the write lock: re-check under the lock. Otherwise two concurrent
+            # "first" budgets both skip the budget-change approval that a revision requires.
+            latest = self._allocation(project_id)
+            if (latest["id"] if latest else None) != (current["id"] if current else None):
+                raise BudgetError("the approved budget changed while this request was being processed; reload and retry")
+            if amount_minor < self._spent_c(project_id) + self._reserved_c(project_id):
+                raise BudgetError("approved budget would fall below actual spend plus reservations")
             if current is not None:
                 self.approvals.consume(approval_id, ActionCategory.BUDGET_CHANGE, project_id=project_id,
                                        amount_minor=amount_minor, currency=cur)
@@ -180,21 +187,21 @@ class BudgetManager:
         """Cap spending (actual + reserved) in one category. The sum of limits cannot exceed the approved budget."""
         who = self._human(principal, Permission.APPROVE_BUDGET)
         cat = category_of(category)
-        alloc = self._allocation(project_id)
-        if alloc is None:
-            raise BudgetError("set an approved budget before setting category limits")
-        cur = alloc["currency"]
-        amount_minor = self._minor(amount, cur, allow_zero=True)
-        used = self._spent_c(project_id, cat.value) + self._reserved_c(project_id, cat.value)
-        if amount_minor < used:
-            raise BudgetError(f"limit {to_float(amount_minor, cur)} is below what the category already uses ({to_float(used, cur)})")
-        others = sum(r[0] for r in self.conn.execute(
-            """SELECT amount_minor FROM budget_category_limits l WHERE project_id=? AND category<>?
-               AND id=(SELECT MAX(id) FROM budget_category_limits WHERE project_id=l.project_id AND category=l.category)""",
-            (project_id, cat.value)))
-        if others + amount_minor > alloc["amount_minor"]:
-            raise BudgetError("category limits would add up to more than the approved budget")
-        with transaction(self.conn):
+        with transaction(self.conn):                      # every check below runs under the write lock (no concurrent limit overshoot)
+            alloc = self._allocation(project_id)
+            if alloc is None:
+                raise BudgetError("set an approved budget before setting category limits")
+            cur = alloc["currency"]
+            amount_minor = self._minor(amount, cur, allow_zero=True)
+            used = self._spent_c(project_id, cat.value) + self._reserved_c(project_id, cat.value)
+            if amount_minor < used:
+                raise BudgetError(f"limit {to_float(amount_minor, cur)} is below what the category already uses ({to_float(used, cur)})")
+            others = sum(r[0] for r in self.conn.execute(
+                """SELECT amount_minor FROM budget_category_limits l WHERE project_id=? AND category<>?
+                   AND id=(SELECT MAX(id) FROM budget_category_limits WHERE project_id=l.project_id AND category=l.category)""",
+                (project_id, cat.value)))
+            if others + amount_minor > alloc["amount_minor"]:
+                raise BudgetError("category limits would add up to more than the approved budget")
             self.conn.execute(
                 "INSERT INTO budget_category_limits (project_id,category,amount_minor,currency,set_by,note,created_at) VALUES (?,?,?,?,?,?,?)",
                 (project_id, cat.value, amount_minor, cur, who.id, note, utcnow_iso()))
@@ -279,8 +286,10 @@ class BudgetManager:
         if not reason.strip():
             raise ValidationFailed("a reason is required to release a reservation")
         with transaction(self.conn):
-            self.conn.execute("UPDATE budget_reservations SET status='released', closed_at=?, closed_by=? WHERE id=?",
-                              (utcnow_iso(), who.id, reservation_id))
+            res = self.conn.execute("UPDATE budget_reservations SET status='released', closed_at=?, closed_by=? "
+                                    "WHERE id=? AND status='active'", (utcnow_iso(), who.id, reservation_id))
+            if res.rowcount != 1:
+                raise BudgetError(f"reservation {reservation_id} is no longer active (released or used concurrently)")
             self._audit(who, "budget.reservation_released", r.project_id, reservation_id=reservation_id, reason=reason.strip())
         return self.reservation(reservation_id)
 

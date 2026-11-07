@@ -45,9 +45,17 @@ class WorkflowEngine:
         if self.events:
             self.events.publish(f"workflow.{event}", {"run_id": run_id, "stage": stage_id, **details})
 
-    def _set_run_status(self, run_id: int, status: RunStatus) -> None:
-        self.conn.execute("UPDATE workflow_runs SET status=?, updated_at=? WHERE id=?",
-                          (status.value, utcnow_iso(), run_id))
+    def _set_run_status(self, run_id: int, status: RunStatus, expected: Optional[RunStatus] = None) -> None:
+        """With `expected`, a compare-and-set: the move applies only if the run is still in the status the caller validated against,
+        so concurrent callers cannot all apply the same lifecycle move (duplicate events, tasks cancelled twice)."""
+        if expected is None:
+            self.conn.execute("UPDATE workflow_runs SET status=?, updated_at=? WHERE id=?",
+                              (status.value, utcnow_iso(), run_id))
+            return
+        res = self.conn.execute("UPDATE workflow_runs SET status=?, updated_at=? WHERE id=? AND status=?",
+                                (status.value, utcnow_iso(), run_id, expected.value))
+        if res.rowcount != 1:
+            raise WorkflowError(f"run {run_id} changed while it was being {status.value}; reload and retry")
 
     def get_run(self, run_id: int) -> WorkflowRun:
         r = self.conn.execute("SELECT * FROM workflow_runs WHERE id=?", (run_id,)).fetchone()
@@ -201,7 +209,7 @@ class WorkflowEngine:
         if run.status != RunStatus.INITIALIZED:
             raise WorkflowError(f"run {run_id} is {run.status.value}; only initialized runs can start")
         with transaction(self.conn):
-            self._set_run_status(run_id, RunStatus.RUNNING)
+            self._set_run_status(run_id, RunStatus.RUNNING, expected=run.status)
             self._event(run_id, "started", actor)
         self._refresh(run_id)
         return self.get_run(run_id)
@@ -212,7 +220,7 @@ class WorkflowEngine:
         if run.status != RunStatus.RUNNING:
             raise WorkflowError(f"only a running run can be paused (is {run.status.value})")
         with transaction(self.conn):
-            self._set_run_status(run_id, RunStatus.PAUSED)
+            self._set_run_status(run_id, RunStatus.PAUSED, expected=run.status)
             self._event(run_id, "paused", actor)
         return self.get_run(run_id)
 
@@ -222,7 +230,7 @@ class WorkflowEngine:
         if run.status != RunStatus.PAUSED:
             raise WorkflowError(f"only a paused run can be resumed (is {run.status.value})")
         with transaction(self.conn):
-            self._set_run_status(run_id, RunStatus.RUNNING)
+            self._set_run_status(run_id, RunStatus.RUNNING, expected=run.status)
             self._event(run_id, "resumed", actor)
         self._refresh(run_id)
         return self.get_run(run_id)
@@ -233,6 +241,10 @@ class WorkflowEngine:
         if run.status in (RunStatus.COMPLETED, RunStatus.CANCELLED):
             raise WorkflowError(f"run {run_id} is already {run.status.value}")
         with transaction(self.conn):
+            # Verify under the write lock BEFORE the side effects: cancelling the tasks below triggers an automatic run-status
+            # sync, so a compare-and-set on the final write would see that sync's change instead of a concurrent caller's.
+            if self.get_run(run_id).status != run.status:
+                raise WorkflowError(f"run {run_id} changed while it was being cancelled; reload and retry")
             cancelled = 0
             for st in self._stages(run_id):
                 t = self.tasks.get_task(st["task_id"])
@@ -389,6 +401,9 @@ class WorkflowEngine:
             raise WorkflowError(f"an outcome was already recorded for '{stage_id}'")
         details: dict[str, Any] = {}
         with transaction(self.conn):
+            if self.conn.execute("SELECT 1 FROM workflow_stage_outcomes WHERE run_id=? AND stage_id=?",
+                                 (run_id, stage_id)).fetchone():                  # re-check under the write lock (concurrent callers)
+                raise WorkflowError(f"an outcome was already recorded for '{stage_id}'")
             if rule.action == "skip":
                 details = self._apply_skip(run_id, graph, included, base, rule.targets, actor)
             elif rule.action == "rework":
