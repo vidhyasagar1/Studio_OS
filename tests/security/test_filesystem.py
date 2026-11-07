@@ -232,8 +232,13 @@ def test_dashboard_is_configured_to_listen_on_localhost_only():
     root = Path(__file__).resolve().parents[2]
     cfg = (root / ".streamlit" / "config.toml").read_text(encoding="utf-8")
     assert 'address = "localhost"' in cfg
-    for script in ("run_dashboard.bat", "run_dashboard.sh"):
-        assert "--server.address localhost" in (root / "scripts" / script).read_text(encoding="utf-8")
+    import re
+    for script in ("run_dashboard.bat", "run_dashboard.sh"):                    # only a LOOPBACK address is acceptable, never 0.0.0.0
+        text = (root / "scripts" / script).read_text(encoding="utf-8")
+        assert re.search(r"--server\.address (localhost|127\.0\.0\.1)(\s|$)", text), script
+        assert "0.0.0.0" not in text
+    ops = (root / "src" / "studioos" / "studio" / "ops.py").read_text(encoding="utf-8")        # the background start (WP11)
+    assert '"--server.address", "127.0.0.1"' in ops and "0.0.0.0" not in ops
 
 
 def test_path_resolution_needs_a_verified_principal(orch, sandbox):

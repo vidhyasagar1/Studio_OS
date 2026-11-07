@@ -2,7 +2,7 @@
 
     python -m studioos.studio.main <command> [arg] [--role ROLE]
 
-    init | health | backup | backup-list | backup-verify <id> | restore <id> --yes [--replace-live] | backup-prune [--keep N] | status | agents | workflows | report | unity-check <path>
+    init | health | backup | backup-list | backup-verify <id> | restore <id> --yes [--replace-live] | backup-prune [--keep N] | dashboard-start|dashboard-stop|dashboard-status [--port N] | status | agents | workflows | report | unity-check <path>
     operators                      list operators
     operator-add <name> [--role]   first operator becomes 'owner' (local bootstrap); later ones need an owner
     seed-demo                      create the labelled demo project (needs a signed-in operator)
@@ -227,7 +227,31 @@ def cmd_unity_check(settings, args) -> int:
     return 0 if rep.valid else 1
 
 
-COMMANDS = {"init": cmd_init, "health": cmd_health, "backup": cmd_backup, "backup-list": cmd_backup_list, "backup-verify": cmd_backup_verify,
+def _dashboard(settings, args):
+    from .ops import DashboardProcess, DEFAULT_PORT
+    return DashboardProcess(settings, int(args.port) if args.port else DEFAULT_PORT)
+
+
+def cmd_dashboard_start(settings, args) -> int:
+    r = _dashboard(settings, args).start()
+    print(f"dashboard started: {r['url']} (pid {r['pid']}); log {r['log']}")
+    return 0
+
+
+def cmd_dashboard_stop(settings, args) -> int:
+    r = _dashboard(settings, args).stop()
+    print(f"dashboard stopped (pid {r['pid']})" if r["stopped"] else f"nothing stopped: {r['reason']}")
+    return 0
+
+
+def cmd_dashboard_status(settings, args) -> int:
+    r = _dashboard(settings, args).status()
+    print(json.dumps(r, indent=2))
+    return 0 if r["running"] and r.get("healthy") else 1
+
+
+COMMANDS = {"dashboard-start": cmd_dashboard_start, "dashboard-stop": cmd_dashboard_stop, "dashboard-status": cmd_dashboard_status,
+            "init": cmd_init, "health": cmd_health, "backup": cmd_backup, "backup-list": cmd_backup_list, "backup-verify": cmd_backup_verify,
             "restore": cmd_restore, "backup-prune": cmd_backup_prune, "status": cmd_status,
             "agents": cmd_agents, "workflows": cmd_workflows, "report": cmd_report,
             "operators": cmd_operators, "operator-add": cmd_operator_add, "seed-demo": cmd_seed_demo,
@@ -242,6 +266,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--yes", action="store_true")
     parser.add_argument("--replace-live", action="store_true")
     parser.add_argument("--keep", default=None)
+    parser.add_argument("--port", default=None)
     try:
         args = parser.parse_args(argv)
     except SystemExit as e:

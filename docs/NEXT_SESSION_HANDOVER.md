@@ -9,10 +9,10 @@ WP1-WP7: audit, central authorization, audit integrity, legacy project transitio
 WP8: real Unity validation on a disposable game.
 WP9: Studio Director plans (rule-based, AI-assisted proposals, human approval), outcome-based branching with bounded rework, checkpoints (schema 20).
 WP10: dashboard completion (stored plans, outcomes, budget limits/reservations, backups, messages; role matrix tests).
+WP11: Windows operations (start/stop/status/backup/restore scripts, INSTALLATION.md, real-script tests).
 
 ## Remaining, in order
-WP11 Windows installation and
-operations (start/stop/backup/restore scripts, isolated fresh-setup test) - WP12 performance and reliability - WP13 full test campaign -
+WP12 performance and reliability - WP13 full test campaign -
 WP14 documentation set - WP15 final regression, push, verification, final report.
 
 ## How to resume

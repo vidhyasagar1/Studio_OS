@@ -4,8 +4,9 @@ setlocal
 cd /d "%~dp0\.."
 set RC=0
 set "PY=.venv\Scripts\python.exe"
+if defined STUDIOOS_PYTHON set "PY=%STUDIOOS_PYTHON%"
 if not exist "%PY%" (
-  echo [ERROR] .venv not found. Run scripts\setup.bat first.
+  echo [ERROR] Python interpreter not found: %PY%. Run scripts\setup.bat first.
   set RC=1
   goto :end
 )

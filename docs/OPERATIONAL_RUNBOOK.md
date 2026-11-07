@@ -9,9 +9,13 @@ the 14 agent definitions and writes audit rows), so do not import `studioos.dash
 scripts\setup.bat
 set PYTHONPATH=src
 .venv\Scripts\python.exe -m studioos.studio.main operator-add YourName      :: first operator = owner (hidden passphrase prompt)
-scripts\health_check.bat                                                   :: expect schema 16/16, audit:chain OK, exit 0
-scripts\run_dashboard.bat                                                  :: http://localhost:8501 (localhost only)
+scripts\health_check.bat                                                   :: expect schema current/latest, audit:chain OK, exit 0
+scripts\start.bat                                                          :: dashboard in the background, http://localhost:8501 (127.0.0.1 only)
+scripts\status.bat                                                         :: running and answering? (exit 0 = yes)
+scripts\stop.bat                                                           :: stops exactly the process start.bat recorded
 ```
+`scripts\run_dashboard.bat` runs the dashboard in the current window instead (Ctrl+C stops it). Full installation and script reference:
+`INSTALLATION.md`. Backups: `scripts\backup.bat` and `scripts\restore.bat` (see `BACKUP_RESTORE.md`).
 The dashboard page **System Health** shows the same checks (database integrity, foreign keys, schema, agent definitions, audit chain,
 backups with an integrity check of the newest, Unity configuration). Health needs a signed-in operator.
 
