@@ -96,3 +96,50 @@ unavailable`) followed by `Successfully updated license`; builds were not blocke
 platforms, long builds, concurrent runs, another Unity patch version. Treat the integration as **validated for the basic open / inspect /
 build / error-classification path on a minimal project**, not as production-proven. The repeatable procedure is in
 `OPERATIONAL_RUNBOOK.md` (section 7).
+
+## Real Unity validation on a disposable game project (WP8, 2026-11-07)
+**What was run:** `tests/live/unity_real_game.py` generates a small playable project from `tests/live/unity_game_template` into a scratch
+folder (never an existing project) and drives the real Unity `2022.3.28f1` editor through StudioOS itself, with an isolated database and
+evidence folder. Repeat it with `.venv\Scripts\python.exe -m tests.live.unity_real_game --workdir <empty scratch folder>` (about 3 minutes
+after the first import) or through pytest with `STUDIOOS_REAL_UNITY_TESTS=1` (`tests/live/test_unity_real_game.py`, otherwise skipped).
+
+**The game** (C#, assembly `StudioOS.Game`): player movement (Rigidbody, legacy input or an override), follow camera, enemy that chases and
+damages, health with clamping and a single death event, an interaction system, one scene (`Main.unity`: ground, player, camera, light,
+enemy, interactable crate) and a scripted smoke run that only activates with `-studioos-smoke`. Tests: 13 EditMode (NUnit) + 7 PlayMode.
+Packages: only Test Framework 1.1.33 and ext.nunit 1.0.6 from tarballs bundled inside the editor install (`file:` references), plus
+built-in modules, so no package registry is needed. The scene is created once by an editor script run directly with `-executeMethod`
+(the StudioOS runner deliberately has no `-executeMethod`); that setup step is reported as fixture setup, not as a StudioOS capability.
+
+**Result of the final run** (all steps through StudioOS unless stated):
+| Step | Observed |
+|---|---|
+| Register + inspect | `valid`, health `ok`, editor `2022.3.28f1`, 1 scene in build settings, packages and C# types inventoried |
+| Build configuration / asset validation | buildable; valid, 0 duplicate GUIDs, 0 missing `.meta` |
+| EditMode tests | **succeeded 13/13** |
+| PlayMode tests | **succeeded 7/7** (movement, enemy chase and damage, dead target, interaction, camera follow) |
+| Windows64 build | **succeeded**, 0 compiler errors; `Game.exe` (PE `MZ`, 666,624 bytes), `Game_Data`, `StudioOS.Game.dll`, `level0`, log marker `Build Finished, Result: Success` |
+| Smoke run of the built player (outside StudioOS, `-batchmode -nographics`) | exit 0: moved 4.98 units, interaction used, enemy hit the player (100 -> 90), `PASS` |
+| Injected syntax error | build **failed**, exit 1, 3 errors `CS1525` classified `syntax`, marker `failure` |
+| Injected missing type | build **failed**, 3 errors `CS0246` classified `missing_reference` |
+| Error removed | rebuild **succeeded** |
+| Injected failing test | run **failed** (exit 2), `13/14 passed, 1 failed; failing: ...InjectedFailing.DeliberatelyFails` |
+| Failing test removed | **13/13 passed** |
+| Audit | chain verifies; 18 `unity.*` audit events for 8 runs |
+
+**What the validation found (and what changed):**
+1. *Test failures were not recorded.* Unity exits with code 2 when tests ran but some failed; the runner treated every non-zero exit as an
+   opaque failure and never read the result file (`failed=None`, `exit code 2`). It now reads the NUnit XML on exit code 2 and records the
+   counts and the names of the failing tests (`runner.py`, 2 new unit tests, one with an unusable result file).
+2. *A build can pass every evidence check and still crash.* A scene referencing a second MonoBehaviour declared in a file named after a
+   different class built with exit 0, a `Game.exe` and `Build Finished, Result: Success`, yet the player died on load
+   (`level0 is corrupted`). Unity binds a behaviour to its file name. Bisecting on real builds isolated the cause (not graphics, not
+   `-nographics`; a `-nographics` build of the fixed project runs fine). StudioOS now warns during inspection when a MonoBehaviour or
+   ScriptableObject is not named like its file (`csharp.naming_warnings`; health `warning`, project still `valid`). Lesson recorded: a
+   `succeeded` build means the *build* satisfied the evidence rules, not that the player works; the smoke run is what proves that.
+3. A compile run reports only the first compiler phase: a file with a syntax error never shows missing-type errors. Both categories are
+   classified correctly when injected separately.
+
+**Not verified / limits:** one patch version (2022.3.28f1); Windows 64-bit Mono backend only (no IL2CPP, no other platforms); a
+three-object scene, not a content-rich game; PlayMode ran headless (`-nographics`), so rendering was never looked at; builds take
+20-25 s here, long builds and concurrent runs were not tested; Unity's own licensing client logs signature warnings (as in the earlier
+probe) but did not block anything. The generator and driver are test tooling under `tests/live`, not product code.

@@ -151,8 +151,9 @@ class UnityRegistry:
         }
         errors = [i for i in report.issues if i.severity == "error"]
         warns = [i for i in report.issues if i.severity == "warning"]
-        health = "error" if errors else ("warning" if warns else "ok")
-        detail = "; ".join(i.message for i in (errors + warns)[:5])
+        naming = inv.get("naming_warnings", [])
+        health = "error" if errors else ("warning" if warns or naming else "ok")
+        detail = "; ".join([i.message for i in (errors + warns)[:5]] + naming[:2])
         self._store(project_id, info.editor_version if info else "unknown",
                     "valid" if report.valid else "invalid", health, detail, data, p)
         return self.get(project_id)

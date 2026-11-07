@@ -269,6 +269,18 @@ class UnityRunner:
             return self._finish(run_id, "failed", exit_code, who=who, log=log, **extra,
                                 detail="exit code 0 but the Unity log reports a build failure")
         cats = {k: v for k, v in diag.get("by_category", {}).get("errors", {}).items()}
+        if kind == "test" and exit_code == 2:
+            # Unity exits with 2 when the run finished but tests failed: read the result file so the counts and the names of the
+            # failing tests are recorded, instead of only "exit code 2".
+            xml = run_dir / "TestResult.xml"
+            try:
+                counts = parse_nunit_results(xml)
+            except ValidationFailed:
+                counts = None
+            if counts is not None and counts["failed"] > 0:
+                names = ", ".join(f["name"] for f in parse_nunit_failures(xml, 5))
+                return self._finish(run_id, "failed", exit_code, who=who, log=log, tests=counts, output=str(xml), **extra,
+                                    detail=f"{counts['passed']}/{counts['total']} passed, {counts['failed']} failed; failing: {names}")
         if exit_code != 0:
             return self._finish(run_id, "failed", exit_code, detail=f"exit code {exit_code}"
                                 + (f"; compiler errors by category {cats}" if cats else ""), who=who, log=log, **extra)

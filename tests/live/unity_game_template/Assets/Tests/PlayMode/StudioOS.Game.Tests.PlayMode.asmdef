@@ -1,0 +1,14 @@
+{
+    "name": "StudioOS.Game.Tests.PlayMode",
+    "rootNamespace": "StudioOS.Game.Tests.PlayMode",
+    "references": [ "StudioOS.Game", "UnityEngine.TestRunner", "UnityEditor.TestRunner" ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [ "nunit.framework.dll" ],
+    "autoReferenced": false,
+    "defineConstraints": [ "UNITY_INCLUDE_TESTS" ],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

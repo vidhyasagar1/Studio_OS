@@ -90,8 +90,34 @@ def inventory(project_path: str | Path) -> dict:
         if targets:
             deps[s["path"]] = targets
     return {"analysis": "basic_regex_not_semantic", "script_count": len(scripts), "scripts": scripts,
-            "dependencies": deps, "skipped": skipped,
+            "dependencies": deps, "skipped": skipped, "naming_warnings": naming_warnings(scripts),
             "type_count": sum(len(s["types"]) for s in scripts)}
+
+
+def naming_warnings(scripts: list[dict]) -> list[str]:
+    """Unity binds a MonoBehaviour/ScriptableObject to its FILE: the class must be named like the file. A second such class in a
+    file (or a mismatched name) works in the editor but its serialized references break in a built player (found by the WP8
+    real-Unity validation: a scene referencing the second class in a shared file produced a player that crashed on load).
+    Regex-based and advisory, like the rest of this module."""
+    behaviours = {t["name"] for s in scripts for t in s["types"]
+                  if any(b.split(".")[-1] in ("MonoBehaviour", "ScriptableObject") for b in t["bases"])}
+    changed = True
+    while changed:                                        # classes deriving from an in-project behaviour are behaviours too
+        changed = False
+        for s in scripts:
+            for t in s["types"]:
+                if t["name"] not in behaviours and any(b.split(".")[-1] in behaviours for b in t["bases"]):
+                    behaviours.add(t["name"])
+                    changed = True
+    out = []
+    for s in scripts:
+        stem = s["path"].rsplit("/", 1)[-1][:-3]
+        for t in s["types"]:
+            if t["kind"] == "class" and t["name"] in behaviours and t["name"] != stem:
+                out.append(f"{s['path']}: class {t['name']} is a MonoBehaviour/ScriptableObject but the file is named {stem}.cs; "
+                           "Unity needs the class and file names to match (one such class per file), otherwise references to it "
+                           "can break in a build")
+    return out[:50]
 
 
 # Diagnostic classification by C# compiler code (advisory; unknown codes are 'other').

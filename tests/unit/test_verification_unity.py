@@ -364,6 +364,10 @@ print("hello-from-editor", flush=True); print("warn-on-stderr", file=sys.stderr,
 if mode != "nolog": (d / "unity.log").write_text("log\n")
 if mode in ("ok", "nolog"): (d / "build").mkdir(exist_ok=True); (d / "build" / "Game.exe").write_bytes(b"MZ")
 if mode == "emptyexe": (d / "build").mkdir(exist_ok=True); (d / "build" / "Game.exe").write_bytes(b"")
+if mode == "testfail":
+    (d / "TestResult.xml").write_text('<test-run total="3" passed="2" failed="1" skipped="0"><test-case fullname="Game.Tests.Breaks" result="Failed"><failure><message>boom</message></failure></test-case></test-run>')
+    sys.exit(2)
+if mode == "testfail_noxml": sys.exit(2)
 if mode == "fail": sys.exit(3)
 if mode == "sleep": time.sleep(60)
 '''
@@ -608,3 +612,45 @@ def test_a_forged_or_expired_principal_cannot_run_unity(rig):
     forged = replace(rig.o.people.operator, role="owner")
     with pytest.raises(AuthenticationError):
         rig.r.run_build(rig.proj.id, forged, task_id=rig.task.id)
+
+
+def test_a_failed_test_run_with_exit_code_2_is_recorded_with_counts_and_the_failing_names(rig):
+    rig.r.mode = "testfail"
+    run = rig.r.run_tests(rig.proj.id, rig.o.people.operator, "EditMode", rig.task.id)
+    assert run.status == "failed" and run.exit_code == 2
+    assert (run.test_total, run.test_passed, run.test_failed) == (3, 2, 1)
+    assert "Game.Tests.Breaks" in run.detail and "1 failed" in run.detail
+
+
+def test_exit_code_2_without_a_usable_result_file_is_still_a_plain_failure(rig):
+    rig.r.mode = "testfail_noxml"
+    run = rig.r.run_tests(rig.proj.id, rig.o.people.operator, "EditMode", rig.task.id)
+    assert run.status == "failed" and run.exit_code == 2 and run.test_total is None and run.detail == "exit code 2"
+
+
+# ---- WP8: naming warning found by the real-Unity validation
+def test_two_behaviours_in_one_file_are_flagged_because_unity_binds_a_behaviour_to_its_file(tmp_path):
+    from studioos.integrations.unity import csharp
+    g = tmp_path / "G"
+    (g / "Assets").mkdir(parents=True)
+    (g / "ProjectSettings").mkdir()
+    (g / "Assets" / "Interaction.cs").write_text(
+        "using UnityEngine;\nnamespace X { public class Interactable : MonoBehaviour {}\n public class PlayerInteractor : MonoBehaviour {} }\n")
+    (g / "Assets" / "Fine.cs").write_text("using UnityEngine;\npublic class Fine : MonoBehaviour {}\n")
+    (g / "Assets" / "Derived.cs").write_text("public class Child : Fine {}\n")
+    (g / "Assets" / "Plain.cs").write_text("public class NotABehaviour {}\npublic enum Mode { A }\n")
+    w = csharp.inventory(g)["naming_warnings"]
+    joined = " ".join(w)
+    assert len(w) == 3 and "class Interactable" in joined and "class PlayerInteractor" in joined      # neither matches Interaction.cs
+    assert "class Child" in joined and "Derived.cs" in joined                                          # inherits a behaviour in the project
+    assert "Fine.cs: class Fine" not in joined and "NotABehaviour" not in joined and "Mode" not in joined
+
+
+def test_inspection_reports_a_warning_health_for_naming_problems_but_keeps_the_project_valid(orch, proj, sandbox):
+    game = make_unity(sandbox.unity, "Naming")
+    (game / "Assets" / "Scripts").mkdir(exist_ok=True)
+    (game / "Assets" / "Scripts" / "Mixed.cs").write_text("using UnityEngine;\npublic class Other : MonoBehaviour {}\n")
+    orch.unity_registry.register(proj.id, str(game), orch.people.operator)
+    rec = orch.unity_registry.inspect(proj.id, orch.people.operator)
+    assert rec.status == "valid" and rec.health == "warning" and "class Other" in rec.health_detail
+    assert any("Mixed.cs" in w for w in rec.inspection["csharp"]["naming_warnings"])

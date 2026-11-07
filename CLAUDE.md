@@ -2,7 +2,7 @@
 
 ## What this repo is
 StudioOS: a Python 3.13 modular monolith (SQLite, Pydantic, PyYAML, Streamlit, Pytest) that manages an AI-assisted
-game studio. Package: `src/studioos/`. No Unity game code yet. Phase 1.1 = governance hardening (see `docs/SECURITY.md`).
+game studio. Package: `src/studioos/`. No Unity game code in the product (a disposable validation game lives only under `tests/live/unity_game_template`). Phase 1.1 = governance hardening (see `docs/SECURITY.md`).
 
 ## Commands (use the venv; Windows)
 - Tests: `scripts\run_tests.bat` or `.venv\Scripts\python.exe -m pytest -q` (adds ~1-2 min; scrypt + Streamlit tests)
