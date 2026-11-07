@@ -53,8 +53,11 @@ Agent definitions: `agents/<id>/profile.yaml` + `instructions.md` (repo root, da
      go through `PolicyManager.resolve_path` (a test forbids other `fs.resolve` callers). Never accept a name string as identity.
 10g2. Task operations are authorized in `TaskManager._authorize` (members-only: verified principal + project role; agents only touch their own
      tasks). Pass `principal=` on reads; do not add string-actor fallbacks for members-only projects.
-10h. Recovery never repeats work automatically: non-idempotent retries need explicit human confirmation; no background daemon. The external
-     provider gate (`providers/activation.py`) must keep refusing until a reviewed client exists and a code change enables it.
+10h. Recovery never repeats work automatically: non-idempotent retries need explicit human confirmation; no background daemon. External
+     providers (`anthropic`, `openai`) stay default-off and fail closed: no request leaves without the master switch, a key from the
+     operator's own `.env`, a project grant, an OWNER-consumed activation (bounded calls and lifetime), budget headroom and the per-call gate
+     in `providers/activation.py`. Base URLs are fixed to the official hosts (loopback only for the local model); never read other tools'
+     credentials; prompts never go to audit/usage rows.
 10i. Project authorization goes through `PolicyManager.authorize(key, actor, project_id)` (keys in `PROJECT_ACTIONS`, default deny). `principal=None` is
      an ANONYMOUS caller (legacy open projects only); in-process components use `service.for_component(name)`, never a "trusted" flag. Studio
      ownership administers membership only (`project.manage_members`), nothing else.

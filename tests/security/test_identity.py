@@ -249,8 +249,8 @@ def test_upgrade_from_phase1_schema_preserves_data(tmp_path):
     c.execute("INSERT INTO projects (name,created_at) VALUES ('old','t')")
     c.execute("INSERT INTO audit_log (at,actor,actor_type,category,action) VALUES ('t','a','user','c','old')")
     assert migrations.migrate(c) == ["006_hardening", "007_workforce", "008_orchestration", "009_governance_ii",
-                                     "010_memory_ii", "011_production", "012_project_access", "013_security_ops", "014_money_guards", "015_provider_permissions", "016_audit_query_indexes", "017_audit_integrity", "018_money_minor_units"]
-    assert migrations.current_version(c) == 18
+                                     "010_memory_ii", "011_production", "012_project_access", "013_security_ops", "014_money_guards", "015_provider_permissions", "016_audit_query_indexes", "017_audit_integrity", "018_money_minor_units", "019_provider_activations"]
+    assert migrations.current_version(c) == 19
     assert c.execute("SELECT name FROM projects").fetchone()[0] == "old"
     assert c.execute("SELECT actor_verified FROM audit_log").fetchone()[0] == 0
     with pytest.raises(sqlite3.DatabaseError, match="append-only"):

@@ -32,7 +32,7 @@ from ..production.quality import QualityService
 from ..production.recovery import RecoveryService
 from ..production.release import ReleaseService
 from ..memory.memory_manager import MemoryManager
-from ..providers import (ClaudeAssistedProvider, DeterministicProvider, ExternalApiProvider,
+from ..providers import (AnthropicProvider, OpenAIProvider, ClaudeAssistedProvider, DeterministicProvider, ExternalApiProvider,
                          LocalModelProvider, ProviderRegistry)
 from ..tasks.task_manager import TaskManager
 from ..workflows.workflow_engine import WorkflowEngine
@@ -90,7 +90,13 @@ class StudioOrchestrator:
         self.providers.register(ExternalApiProvider(
             enabled_by_config=self.settings.external_api_enabled,
             has_credentials=self.settings.anthropic_api_key is not None))
-        self.providers.register(LocalModelProvider(self.settings.local_model_endpoint))
+        self.providers.register(LocalModelProvider(self.settings.local_model_endpoint, default_model=self.settings.default_model))
+        self.providers.register(AnthropicProvider(enabled_by_config=self.settings.external_api_enabled,
+                                                  api_key=self.settings.anthropic_api_key,
+                                                  default_model=self.settings.default_model))
+        self.providers.register(OpenAIProvider(enabled_by_config=self.settings.external_api_enabled,
+                                               api_key=self.settings.openai_api_key,
+                                               default_model=self.settings.default_model))
         self.executions = ExecutionAdapter(
             conn, self.tasks.for_component("execution"), self.agents, self.providers, audit=self.audit,
             default_timeout=self.settings.execution_timeout_seconds,
@@ -126,7 +132,10 @@ class StudioOrchestrator:
             _svc.policy = self.policy
         self.projects.access = self.access
         self.provider_activation = ProviderActivation(self.providers, self.settings, self.approvals, self.budget,
-                                                      self.identity, policy=self.policy, audit=self.audit)
+                                                      self.identity, policy=self.policy, audit=self.audit,
+                                                      tasks=self.tasks.for_component("providers"))
+        for _name in ("anthropic", "openai"):          # external clients fail closed without this per-call gate
+            self.providers.get(_name).gate = self.provider_activation
         self.recovery.executions, self.recovery.unity_runner = self.executions, self.unity_runner
         self.director.policy = self.policy
         self.insights = StudioInsights(self)

@@ -39,11 +39,12 @@ class Settings(BaseModel):
     execution_timeout_seconds: float = Field(default=30.0, gt=0, le=3600)
     default_model: str = "unconfigured"
     external_api_enabled: bool = False          # must stay False until authorized
-    anthropic_api_key: Optional[SecretStr] = None  # reserved; never used in Phase 1
+    anthropic_api_key: Optional[SecretStr] = None  # Anthropic API key (never a Claude Code token); used only by the gated client
+    openai_api_key: Optional[SecretStr] = None     # OpenAI API key; used only by the gated client
     unity_project_path: Optional[Path] = None
     default_currency: str = Field(default="USD", pattern=r"^[A-Z]{3}$")
     session_ttl_minutes: int = Field(default=480, ge=5, le=1440)
-    local_model_endpoint: Optional[str] = None             # reserved; no local model client exists
+    local_model_endpoint: Optional[str] = None             # loopback http(s) endpoint of an OpenAI-compatible local server
     spend_owner_threshold: float = Field(default=1000.0, gt=0)   # spend/budget approvals above this need an owner
     unity_editor_path: Optional[Path] = None               # fixed Unity.exe; unset = no Unity execution possible
     unity_execution_enabled: bool = False                  # must be switched on deliberately (default off)
@@ -56,14 +57,15 @@ class Settings(BaseModel):
     def __repr__(self) -> str:
         return (f"Settings(env={self.environment}, db_path={self.db_path}, "
                 f"log_level={self.log_level}, external_api_enabled={self.external_api_enabled}, "
-                f"api_key={'set' if self.anthropic_api_key else 'unset'})")
+                f"anthropic_key={'set' if self.anthropic_api_key else 'unset'}, openai_key={'set' if self.openai_api_key else 'unset'})")
 
     __str__ = __repr__
 
     def public_dict(self) -> dict:
         """Settings safe to display (no secrets)."""
-        d = self.model_dump(exclude={"anthropic_api_key"})
+        d = self.model_dump(exclude={"anthropic_api_key", "openai_api_key"})
         d["anthropic_api_key"] = "set" if self.anthropic_api_key else "unset"
+        d["openai_api_key"] = "set" if self.openai_api_key else "unset"
         return {k: str(v) for k, v in d.items()}
 
 
@@ -99,6 +101,7 @@ def load_settings(env: Optional[Mapping[str, str]] = None,
         ("STUDIOOS_DEFAULT_MODEL", "default_model", str),
         ("STUDIOOS_EXTERNAL_API_ENABLED", "external_api_enabled", _bool),
         ("STUDIOOS_ANTHROPIC_API_KEY", "anthropic_api_key", SecretStr),
+        ("STUDIOOS_OPENAI_API_KEY", "openai_api_key", SecretStr),
         ("STUDIOOS_UNITY_PROJECT_PATH", "unity_project_path", _path),
         ("STUDIOOS_DEFAULT_CURRENCY", "default_currency", lambda v: v.strip().upper()),
         ("STUDIOOS_SESSION_TTL_MINUTES", "session_ttl_minutes", int),

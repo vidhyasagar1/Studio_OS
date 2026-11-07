@@ -30,7 +30,7 @@ not grant (NTFS junction variants ran). **Coverage: not measured** (`pytest-cov`
 | 8 Autonomous Studio | PARTIALLY COMPLETE (rule-based Director, no real AI) |
 | 9 Security, governance and operational readiness | PARTIALLY COMPLETE (see `PHASE_9_IMPLEMENTATION_REPORT.md`; remaining items listed below) |
 
-Schema version 18, 53 tables, 75 triggers, 14 agents.
+Schema version 19, 54 tables, 79 triggers, 14 agents.
 
 ## Verified by actually running
 - Full suite (above) and the real-browser suite; populated schema-5 and schema-6 databases upgrade to 16 with data preserved.
@@ -43,7 +43,7 @@ Schema version 18, 53 tables, 75 triggers, 14 agents.
 3. Legacy `open` projects keep global-permission-only access (and accept plain-string actors) until an administrator transitions them.
 4. Central enforcement is not 100%: agent lifecycle, attestation/verification, operator/settings administration, workflow-definition registration.
 5. Money is exact in arithmetic but stored in `REAL` columns (guarded by triggers); no payment processing exists.
-6. No real AI provider exists; nothing can be activated (no client). No external API, publishing or communication feature exists.
+6. Real provider clients exist (Anthropic, OpenAI, local model) and are tested against a local mock server only: no live request has ever been made (no keys exist here). They are off by default and gated per project (see `AI_PROVIDER_SETUP.md`). No publishing or communication feature exists.
 7. Unity: real validation covered a minimal probe project; real game projects, packages, the Test Framework and other platforms are unverified.
 8. Direct `git push` cannot be stopped by the application: enable GitHub branch protection on `main`.
 9. The development database `data/studioos.db` (git-ignored) was initialized by tooling and holds no operators or projects; create the first owner with `operator-add`.

@@ -157,7 +157,7 @@ def test_a_populated_schema_17_database_converts_exactly_with_totals_compared_an
                 for t in ("budget_entries", "budget_reservations", "budget_allocations", "budget_category_limits", "approvals",
                           "budget_rejections", "projects")},
     }
-    assert migrations.migrate(c) == ["018_money_minor_units"]
+    assert migrations.migrate(c) == ["018_money_minor_units", "019_provider_activations"]
     # exact values
     assert [r[0] for r in c.execute("SELECT amount_minor FROM budget_allocations ORDER BY id")] == [100010, 150020, 50000]
     assert [r[0] for r in c.execute("SELECT amount_minor FROM budget_entries ORDER BY id")] == [30, 1007, 1234]

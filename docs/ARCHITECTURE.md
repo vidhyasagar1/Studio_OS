@@ -20,7 +20,7 @@ Dashboard (Streamlit, sign-in)  /  CLI (studio/main.py, operator auth)
         core: config · database(transaction, backup) · migrations(FK-off mode) · models · identity       | external_api (DISABLED)
               fs_policy · permissions · exceptions · logging · health                                    | local_model (NOT_CONFIGURED)
                     |
-        SQLite (database/migrations/001..018, 75 triggers enforce key invariants, FTS5 memory index)
+        SQLite (database/migrations/001..019, 79 triggers enforce key invariants, FTS5 memory index)
 ```
 
 ## Trust boundary
@@ -50,7 +50,7 @@ in `SECURITY.md` section 7 (notably: code inside the process can read the signin
 * **dashboard/views/** ten navigation pages that call these services; no business rules in pages.
 See `FINAL_SYSTEM_ARCHITECTURE.md`.
 
-## Database (53 tables)
+## Database (54 tables)
 Money is stored as INTEGER minor units (`amount_minor`, `max_amount_minor`, `approved_budget_minor`); precision per currency lives in
 `currency_exponents` (mirrors `core/money.py`); `money_migration_log` records the migration-018 conversion totals.
 `agent_lifecycle_events`, `agent_messages`, `agent_versions`, `agents`, `approvals`, `audit_log`, `budget_allocations`,
@@ -60,7 +60,7 @@ Money is stored as INTEGER minor units (`amount_minor`, `max_amount_minor`, `app
 `tasks`, `unity_builds`, `unity_test_runs`, `usage_records`, `workflow_definitions`, `workflow_events`,
 `workflow_run_stages`, `workflow_runs`; Phases 6-8 (migration 011): `checkpoints`, `deliverable_reviews`,
 `deliverable_versions`, `deliverables`, `project_assets`, `project_milestones`, `quality_gates`, `release_plans`,
-`task_failures`, `unity_projects`, `unity_runs`; migration 012: `project_members`, `project_member_events`; migration 013: `operator_sessions`; migration 014 adds money guards (triggers only); migration 015: `project_provider_permissions`; migration 016 re-indexes audit queries; migration 017: `audit_chain_boundary`, `audit_checkpoints` (details in `DATABASE.md`, `FINAL_SYSTEM_ARCHITECTURE.md`).
+`task_failures`, `unity_projects`, `unity_runs`; migration 012: `project_members`, `project_member_events`; migration 013: `operator_sessions`; migration 014 adds money guards (triggers only); migration 015: `project_provider_permissions`; migration 016 re-indexes audit queries; migration 017: `audit_chain_boundary`, `audit_checkpoints`; migration 018: `currency_exponents`, `money_migration_log`; migration 019: `provider_activations` (details in `DATABASE.md`, `FINAL_SYSTEM_ARCHITECTURE.md`).
 
 ## Deviations from the originally requested structure (and why)
 | Requested | Actual | Reason |

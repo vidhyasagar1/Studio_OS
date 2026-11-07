@@ -51,7 +51,7 @@ first). Read `BACKUP_RESTORE.md`, especially its limits: backups are bound to th
 | Deliverables, gates, release preparation, recovery | operational |
 | Studio Director | operational but rule-based; planning only |
 | Bounded local autonomy | implemented; deterministic/human-attested providers only; manual `autonomous_tick` (no daemon) |
-| Real AI providers (external API, local model) | disabled / not configured |
+| Real AI providers (Anthropic, OpenAI, local model) | clients implemented and mock-tested; disabled / not configured by default; never live-tested here |
 | Publishing, Steam, spending, external communication | disabled by design |
 
 ## Human approval is still required for
@@ -75,6 +75,6 @@ explicitly and only works in `bounded_local` projects.
 Skipped otherwise.
 
 ## External AI provider readiness
-`o.provider_activation.readiness("external_api", project_id)` shows the checklist; `request_activation` files two critical approvals.
-`activate` always refuses today (no reviewed client exists) and consumes nothing. No API call is ever made; no credentials are read from
-Claude Code. Usage is recorded as non-money usage rows.
+Settings -> "AI provider setup" (or `o.provider_activation.readiness("anthropic", project_id)`) shows the checklist; `request_activation` files two
+critical approvals; an owner's `activate` consumes both and opens a bounded activation (call limit, <= 24h). Keys come only from your own
+`.env`; no Claude Code credential is ever read. Usage is recorded as non-money usage rows. Full guide: `AI_PROVIDER_SETUP.md`.

@@ -184,8 +184,8 @@ minimal real-Unity validation now exist; the up-to-date residual risks are in `S
 9. **Phase 2-5 limits:** the policy engine is only partly the single enforcement point (several rules are evaluate-only);
    a crashed execution leaves a `scheduled` row that blocks re-execution until a verified human closes it with
    `ExecutionAdapter.abandon` (recovery reports it; it is never cleared automatically); `human_verified` memory is protected from rewrites but raw SQL can still *assign* that status;
-   `external_api_activation`, `external_data_transfer` and `external_communication` approvals exist as request types but no
-   feature consumes them (the features do not exist); thread-based handlers still cannot be force-stopped (only
+   `external_communication` approvals exist as a request type but no feature consumes it (the feature does not exist);
+   `external_api_activation` and `external_data_transfer` are consumed only by the provider activation (see `AI_PROVIDER_SETUP.md`); thread-based handlers still cannot be force-stopped (only
    process-isolated handlers can); the Studio Director and workflow selection are keyword rules, not AI.
 10. Planned (Phase 2, **not implemented**): OS-user/SSO identity, process-separated agents, MFA, encryption at rest,
    integer-cents ledger, signed releases, automated dependency/secret scanning in CI.

@@ -52,3 +52,4 @@
 | 48 | One door for user-supplied paths (`PolicyManager.resolve_path`), guarded by an inventory test | A policy decision must precede every path resolution |
 | 49 | Provider activation gate that always refuses while no client exists | Approvals alone must never enable an unimplemented external feature |
 | 50 | Real-browser tests are opt-in and skipped by default | They need an installed browser and ~90s; reports must say when they did not run |
+| 51 | Real provider clients (Anthropic, OpenAI, local) ship disabled; each project needs an owner-consumed activation (bounded calls and lifetime) and every call is gated and audited | Real capability without any unattended, unbounded or unaudited spend or data transfer |

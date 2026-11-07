@@ -117,7 +117,10 @@ def test_external_api_cannot_run_and_no_background_automation(orch):
     for f in src:
         text = f.read_text(encoding="utf-8")
         assert "os.system(" not in text and "shell=True" not in text, f
-        assert "import anthropic" not in text and "api.anthropic.com" not in text, f
+        assert not re.search(r"^\s*(import|from)\s+(anthropic|openai)", text, re.M), f      # no vendor SDK is used
+        # the two official hosts appear only in their own reviewed client modules (a key can only ever be sent there)
+        for host, owner in (("api.anthropic.com", "anthropic_client.py"), ("api.openai.com", "openai_client.py")):
+            assert host not in text or f.name == owner, (host, f)
 
 
 def test_required_documents_and_scripts_exist():

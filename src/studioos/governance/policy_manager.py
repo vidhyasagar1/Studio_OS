@@ -376,9 +376,20 @@ class PolicyManager:
             if project_id is not None and not self._provider_granted(project_id, resource):
                 return deny("provider.use", f"external provider '{resource}' is not permitted for this project: "
                                             "a project admin must grant it first")
-            return deny("provider.use", "external providers need an approved external_api_activation",
-                        ActionCategory.EXTERNAL_API_ACTIVATION)
+            if project_id is None or not self._provider_activated(project_id, resource):
+                return deny("provider.use", "external providers need an approved external_api_activation",
+                            ActionCategory.EXTERNAL_API_ACTIVATION)
+            return allow("provider.use")             # the per-call gate still checks budget, calls left and expiry
         return allow("provider.use")
+
+    def _provider_activated(self, project_id: int, provider: str) -> bool:
+        """An owner-approved, unexpired, unrevoked activation with calls left exists for this project and provider."""
+        if self.access is None:
+            return False
+        from ..core.database import utcnow_iso
+        return self.access.conn.execute(
+            "SELECT 1 FROM provider_activations WHERE project_id=? AND provider=? AND revoked_at IS NULL AND expires_at>? "
+            "AND calls_used<max_calls", (project_id, provider, utcnow_iso())).fetchone() is not None
 
     def _provider_granted(self, project_id: int, provider: str) -> bool:
         if self.access is None:

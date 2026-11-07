@@ -160,3 +160,25 @@ def test_full_app_sign_in_flow(tmp_path, monkeypatch):
     at.sidebar.button[0].click().run()
     assert not at.exception
     assert any("Signed in: Vidhya" in s.value for s in at.sidebar.success)
+
+
+def test_the_provider_wizard_shows_status_never_a_secret_and_files_governed_requests_only(tmp_path):
+    seed = "o.projects.create_project('Wizard game', '', o.people.operator)"
+    at = make(tmp_path, "settings", actor="operator", seed=seed).run()
+    assert not at.exception
+    assert any("AI provider setup" in s.value for s in at.subheader)
+    at.checkbox(key="pw_show").check().run()
+    assert not at.exception
+    text = " ".join(t.value for t in at.text)
+    assert "STUDIOOS_ANTHROPIC_API_KEY=<your key>" in text and "DISABLED" in text           # instructions, never a value
+    assert not at.text_input(key="pw_reason").value
+    at.text_input(key="pw_reason").set_value("<script>alert(1)</script> drafting help").run()
+    at.button(key="pw_request").click().run()
+    assert not at.exception
+    c = db(tmp_path)
+    assert c.execute("SELECT COUNT(*) FROM approvals WHERE category IN ('external_api_activation','external_data_transfer')"
+                     ).fetchone()[0] == 2
+    assert c.execute("SELECT COUNT(*) FROM provider_activations").fetchone()[0] == 0           # nothing is active until an owner does it
+    c.close()
+    at.selectbox(key="pw_provider").select("local_model").run()
+    assert not at.exception and any("stays on this machine" in i.value for i in at.info)

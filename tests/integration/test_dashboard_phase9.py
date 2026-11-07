@@ -68,7 +68,7 @@ def test_project_access_and_governance_only_cover_projects_the_caller_may_view(o
 def test_system_health_reports_every_area_without_claiming_real_unity_validation(orch):
     h = orch.security.system_health(orch.people.viewer)                                   # any verified human may read health
     assert {"checks", "schema", "agents", "workflows", "executions", "unity", "backups", "audit_chain"} <= set(h)
-    assert h["schema"]["current"] == h["schema"]["latest"] == 18 and h["schema"]["applied"][-1] == "018_money_minor_units"
+    assert h["schema"]["current"] == h["schema"]["latest"] == 19 and h["schema"]["applied"][-1] == "019_provider_activations"
     assert h["audit_chain"]["ok"] and any(c["name"] == "audit:chain" and c["ok"] for c in h["checks"])
     assert h["unity"]["execution_enabled"] is False and "MINIMAL probe project" in h["unity"]["validation"]
     assert "validated_with_real_unity" not in h["unity"]                              # no boolean claim the app cannot back

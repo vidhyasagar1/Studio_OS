@@ -143,9 +143,9 @@ def test_readiness_audit_and_refusals_never_contain_the_key(orch, strict):
     assert KEY not in repr(orch.settings) and KEY not in json.dumps(orch.providers.get("external_api").status().value)
 
 
-def test_activation_cannot_succeed_while_no_client_is_implemented(orch, strict):
+def test_the_legacy_placeholder_and_local_providers_can_never_be_activated(orch, strict):
     from studioos.providers import activation
-    assert not any(activation.CLIENT_IMPLEMENTED.values())
+    assert activation.CLIENT_IMPLEMENTED["external_api"] is False                  # the generic placeholder has no client
     for name in ("external_api", "local_model"):
         with pytest.raises(PermissionDenied):
             orch.provider_activation.activate(name, strict.id, orch.people.owner, 1, 2)
