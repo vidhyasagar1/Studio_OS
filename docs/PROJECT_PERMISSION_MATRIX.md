@@ -73,6 +73,10 @@ a project admin.
 | `workflow.create` | operate | operate | never | no | initialize a workflow run |
 | `workflow.execute` | execute | operate | never | no | start/pause/resume/cancel/recover a run, begin/fail/retry a stage |
 | `workflow.mode` | execute | operate | never | yes | change a run's execution mode |
+| `workflow.outcome` | review | review_tasks | never | yes | record the outcome of a completed workflow stage (decides skip / rework) |
+| `director.plan` | contribute | operate | never | yes | store a Studio Director plan (rule-based or AI-assisted proposal) |
+| `director.decide_plan` | review | approve_requests | never | yes | approve or reject a stored director plan |
+| `director.instantiate` | operate | operate | never | yes | create the workflow run from an APPROVED plan |
 | `memory.read` | view | - | may (own task) | no | read project memory |
 | `memory.write` | contribute | operate | may (own task) | no | create or edit project memory |
 | `memory.review` | review | operate | never | yes | accept an unverified memory entry as reviewed |

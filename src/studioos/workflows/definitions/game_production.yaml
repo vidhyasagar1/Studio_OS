@@ -1,6 +1,6 @@
 id: GAME_PRODUCTION
 name: Game Production (research to publishing review)
-version: 1.0.0
+version: 1.1.0
 description: >-
   End-to-end game production pipeline: research, creative direction, concept, design, narrative, worldbuilding,
   technical design, production planning, asset production, implementation, QA, release preparation and a publishing
@@ -88,6 +88,9 @@ stages:
     deliverables: [Test report, Bug list]
     acceptance_criteria: [Tests are never marked passed unless executed, Bugs include repro steps and severity]
     depends_on: [implementation]
+    outcomes:
+      passed: {action: continue, description: Evidence supports the release preparation}
+      needs_rework: {action: rework, target: implementation, max_loops: 2, description: Redo implementation and QA before release preparation}
   - id: release_preparation
     name: Release preparation
     agent: release_manager

@@ -27,6 +27,10 @@ Every key has a negative test (`test_phase9_authorization.py`, `test_wp2_studio_
 | project action | `workflow.create` | project capability `operate` + global `operate` | human member, system | `governance/project_access.py`, `workflows/workflow_engine.py` |
 | project action | `workflow.execute` | project capability `execute` + global `operate` | human member, system | `governance/project_access.py`, `workflows/workflow_engine.py` |
 | project action | `workflow.mode` | project capability `execute` + global `operate` | human member, system | `workflows/workflow_engine.py` |
+| project action | `workflow.outcome` | project capability `review` + global `review_tasks` | human member, system | `workflows/workflow_engine.py` |
+| project action | `director.plan` | project capability `contribute` + global `operate` | human member, system | `studio/director.py` |
+| project action | `director.decide_plan` | project capability `review` + global `approve_requests` | human member, system | `studio/director.py` |
+| project action | `director.instantiate` | project capability `operate` + global `operate` | human member, system | `studio/director.py` |
 | project action | `memory.read` | project capability `view` | human member, agent on its own task, system | `governance/project_access.py`, `memory/memory_manager.py` |
 | project action | `memory.write` | project capability `contribute` + global `operate` | human member, agent on its own task, system | `governance/project_access.py`, `memory/memory_manager.py` |
 | project action | `memory.review` | project capability `review` + global `operate` | human member, system | `memory/memory_manager.py` |

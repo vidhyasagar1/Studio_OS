@@ -317,6 +317,7 @@ def test_every_project_action_records_its_denial_under_its_own_policy_key(w):
     exec_task = w.mk(w.a, w.owner_a, "game_designer", "execution subject")
     ex = o.executions.schedule(exec_task.id, "deterministic", w.operator)
     ap = o.approvals.request(ActionCategory.DESTRUCTIVE_OP, "scoped", w.owner_a, project_id=w.a.id)
+    plan = o.director.propose_plan(w.a.id, "A plan for a small game", w.owner_a)
     calls = {
         "task.read": lambda: o.tasks.get_task(w.ta.id, out),
         "task.create": lambda: o.tasks.create_task(w.a.id, "x", acceptance_criteria=["x"], actor=out),
@@ -334,6 +335,10 @@ def test_every_project_action_records_its_denial_under_its_own_policy_key(w):
         "workflow.create": lambda: o.workflows.initialize("GAME_PRODUCTION", w.a.id, out),
         "workflow.execute": lambda: o.workflows.start(run.id, out),
         "workflow.mode": lambda: o.workflows.switch_mode(run.id, "planning_only", out),
+        "workflow.outcome": lambda: o.workflows.record_outcome(run.id, "research_market", "x", out),
+        "director.plan": lambda: o.director.propose_plan(w.a.id, "A plan for a small game", out),
+        "director.decide_plan": lambda: o.director.decide_plan(plan["id"], True, owner),
+        "director.instantiate": lambda: o.director.instantiate_plan(plan["id"], out),
         "memory.read": lambda: o.memory.get(mem.id, principal=out),
         "memory.write": lambda: o.memory.update(mem.id, "x", principal=out, expected_version=mem.version),
         "memory.review": lambda: o.memory.review(mem.id, out),

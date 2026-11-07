@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 import yaml
 from pydantic import BaseModel, Field, ValidationError, field_validator
@@ -13,6 +13,17 @@ from ..core.exceptions import NotFoundError, ValidationFailed
 from ..core.models import ActionCategory, TaskPriority
 
 DEFINITIONS_DIR = Path(__file__).parent / "definitions"
+
+
+class OutcomeRule(BaseModel):
+    """What a recorded outcome of a stage does to the rest of the run (outcome-based branching, decided by a human):
+    continue = nothing changes; skip = cancel the listed later stages (and what depends on them) if they have not started;
+    rework = redo `target` .. this stage as new tasks (bounded by max_loops) before anything after this stage can start."""
+    action: Literal["continue", "skip", "rework"]
+    target: Optional[str] = None
+    targets: list[str] = Field(default_factory=list)
+    max_loops: int = Field(default=2, ge=1, le=5)
+    description: str = ""
 
 
 class StageDefinition(BaseModel):
@@ -28,6 +39,15 @@ class StageDefinition(BaseModel):
     approval_category: Optional[ActionCategory] = None
     # conditional stage: {param: name, equals: value | in: [values], default: value-if-param-missing (default true)}
     run_if: Optional[dict[str, Any]] = None
+    outcomes: dict[str, OutcomeRule] = Field(default_factory=dict)       # outcome name -> rule (see OutcomeRule)
+
+    @field_validator("outcomes")
+    @classmethod
+    def _outcome_names(cls, v):
+        for name in v:
+            if not name or len(name) > 40 or not all(c.isalnum() or c in "_-" for c in name):
+                raise ValueError("outcome names are 1-40 characters of letters, digits, '_' or '-'")
+        return v
 
     @field_validator("run_if")
     @classmethod
@@ -97,6 +117,33 @@ class WorkflowDefinition(BaseModel):
                 if d not in ids:
                     raise ValidationFailed(f"workflow {self.id}: stage '{s.id}' depends on unknown '{d}'")
         self.topological_stages()
+        for s in self.stages:
+            if not s.outcomes:
+                continue
+            ancestors = self.ancestors(s.id)
+            for name, rule in s.outcomes.items():
+                if rule.action == "rework":
+                    if rule.target is None or rule.target not in ids or (rule.target != s.id and rule.target not in ancestors):
+                        raise ValidationFailed(f"workflow {self.id}: outcome '{name}' of '{s.id}': rework target must be this stage "
+                                               "or one of its prerequisites")
+                elif rule.action == "skip":
+                    if not rule.targets or any(t not in ids or t == s.id or t in ancestors for t in rule.targets):
+                        raise ValidationFailed(f"workflow {self.id}: outcome '{name}' of '{s.id}': skip targets must be later stages")
+                elif rule.target or rule.targets:
+                    raise ValidationFailed(f"workflow {self.id}: outcome '{name}' of '{s.id}': 'continue' takes no targets")
+
+    def ancestors(self, stage_id: str) -> set[str]:
+        out: set[str] = set()
+        todo = list(self.stage(stage_id).depends_on)
+        while todo:
+            d = todo.pop()
+            if d not in out:
+                out.add(d)
+                todo.extend(self.stage(d).depends_on)
+        return out
+
+    def descendants(self, stage_id: str) -> set[str]:
+        return {s.id for s in self.stages if stage_id in self.ancestors(s.id)}
 
 
 class WorkflowRegistry:

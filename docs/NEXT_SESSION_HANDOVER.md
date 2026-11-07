@@ -6,10 +6,11 @@ after verification. Never: force push, destructive git, `main`, secrets, paid/ex
 ## Completed and pushed (see `FINAL_IMPLEMENTATION_REPORT.md` for evidence)
 WP1-WP7: audit, central authorization, audit integrity, legacy project transition, integer money (schema 18), encrypted backups
 (DPAPI), real AI provider clients with bounded activation (schema 19; mock-tested only).
-WP8: real Unity validation on a disposable game (this commit).
+WP8: real Unity validation on a disposable game.
+WP9: Studio Director plans (rule-based, AI-assisted proposals, human approval), outcome-based branching with bounded rework, checkpoints (schema 20).
 
 ## Remaining, in order
-WP9 Studio Director and workflow completion - WP10 dashboard completion (17 areas, role matrix tests) - WP11 Windows installation and
+WP10 dashboard completion (17 areas, role matrix tests) - WP11 Windows installation and
 operations (start/stop/backup/restore scripts, isolated fresh-setup test) - WP12 performance and reliability - WP13 full test campaign -
 WP14 documentation set - WP15 final regression, push, verification, final report.
 

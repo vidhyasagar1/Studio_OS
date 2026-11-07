@@ -188,7 +188,7 @@ def test_game_production_workflow_matches_the_specified_stages(orch):
 def test_conditional_stage_is_skipped_and_dependents_are_bridged(orch):
     p = orch.tasks.create_project("Cond")
     run = orch.workflows.initialize("GAME_PRODUCTION", p.id, orch.people.operator, parameters={"assets_in_scope": False})
-    assert run.workflow_version == "1.0.0" and orch.workflows.get_run(run.id).parameters == {"assets_in_scope": False}
+    assert run.workflow_version == "1.1.0" and orch.workflows.get_run(run.id).parameters == {"assets_in_scope": False}
     stages = {s["stage"]: s for s in orch.workflows.progress(run.id)["stages"]}
     assert "asset_production" not in stages and len(stages) == 12
     impl = orch.workflows.task_for_stage(run.id, "implementation")
@@ -232,15 +232,15 @@ def test_definition_versions_are_persisted_once_and_changes_create_a_new_row(orc
     assert all(not r["new"] for r in rows)                                                       # bootstrap already stored them
     assert len(orch.workflows.definition_versions("GAME_PRODUCTION")) == 1
     wf = orch.workflow_registry.get("GAME_PRODUCTION")
-    changed = wf.model_copy(update={"version": "1.1.0", "description": "revised"})
+    changed = wf.model_copy(update={"version": "1.2.0", "description": "revised"})
     orch.workflow_registry.register(changed)
-    assert any(r["new"] and r["version"] == "1.1.0" for r in orch.workflows.register_definitions(orch.identity.issue_system("workflow")))
-    assert [v["version"] for v in orch.workflows.definition_versions("GAME_PRODUCTION")] == ["1.0.0", "1.1.0"]
+    assert any(r["new"] and r["version"] == "1.2.0" for r in orch.workflows.register_definitions(orch.identity.issue_system("workflow")))
+    assert [v["version"] for v in orch.workflows.definition_versions("GAME_PRODUCTION")] == ["1.1.0", "1.2.0"]
     with pytest.raises(sqlite3.DatabaseError, match="append-only"):
         orch.conn.execute("UPDATE workflow_definitions SET definition='{}'")
     p = orch.tasks.create_project("pinned")
     run = orch.workflows.initialize("GAME_PRODUCTION", p.id, orch.people.operator)
-    assert run.workflow_version == "1.1.0"                                                        # runs record the version used
+    assert run.workflow_version == "1.2.0"                                                        # runs record the version used
 
 
 def test_runs_recover_after_a_restart(tmp_path):
@@ -467,7 +467,13 @@ def test_instantiate_needs_a_human_and_prepares_pending_approvals_only(orch):
     ap = orch.approvals.get(ids[0])
     assert ap.status.value == "pending" and ap.category == AC.EXTERNAL_PUBLISH and ap.requested_by == "system:studio_director"
     assert ap.task_id == orch.workflows.task_for_stage(run.id, "publishing_review")
-    assert not [m for m in dir(orch.director) if m.startswith(("approve", "decide", "verify", "consume"))]
+    # The Director has no way to approve GOVERNANCE approvals. The only decision method is `decide_plan` (WP9): it decides a stored plan,
+    # needs a verified human with approve_requests plus project review rights, and is refused for agents and system principals.
+    assert [m for m in dir(orch.director) if m.startswith(("approve", "decide", "verify", "consume"))] == ["decide_plan"]
+    plan_row = orch.director.propose_plan(plan.project_id, "A plan to try the decision on", orch.people.operator)
+    for who in (orch.identity.issue_system("studio_director"), orch.agent_principal("technical_director")):
+        with pytest.raises(PermissionDenied):
+            orch.director.decide_plan(plan_row["id"], True, who)
     with pytest.raises(PermissionDenied):
         orch.approvals.decide(ap.id, True, orch.identity.issue_system("studio_director"))           # it cannot approve itself
 

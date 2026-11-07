@@ -42,8 +42,8 @@ def snapshot(c, tables):
 def test_011_applies_to_a_fresh_database_and_the_actual_version_is_12(tmp_path):
     c = init_db(tmp_path / "fresh.db")
     files = migrations.discover()
-    assert migrations.current_version(c) == migrations.latest_version() == len(files) == 19
-    assert [r[0] for r in c.execute("SELECT version FROM schema_migrations ORDER BY version")][-1] == "019_provider_activations"
+    assert migrations.current_version(c) == migrations.latest_version() == len(files) == 20
+    assert [r[0] for r in c.execute("SELECT version FROM schema_migrations ORDER BY version")][-1] == "020_director_plans_and_outcomes"
     tables = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert set(NEW_TABLES) <= tables
     assert c.execute("PRAGMA foreign_key_check").fetchall() == []
@@ -61,9 +61,9 @@ def test_011_upgrades_a_populated_database_keeping_every_record(v6, tmp_path):  
     before = snapshot(v6, SNAPSHOT_TABLES)
     counts_before = {t: len(rows) for t, rows in before.items()}
     assert all(n >= 1 for t, n in counts_before.items() if t in ("projects", "agents", "approvals", "tasks", "unity_builds"))
-    assert migrations.migrate(v6) == ["011_production", "012_project_access", "013_security_ops", "014_money_guards", "015_provider_permissions", "016_audit_query_indexes", "017_audit_integrity", "018_money_minor_units", "019_provider_activations"]
+    assert migrations.migrate(v6) == ["011_production", "012_project_access", "013_security_ops", "014_money_guards", "015_provider_permissions", "016_audit_query_indexes", "017_audit_integrity", "018_money_minor_units", "019_provider_activations", "020_director_plans_and_outcomes"]
     assert snapshot(v6, SNAPSHOT_TABLES) == before                              # nothing changed or was lost
-    assert migrations.current_version(v6) == 19
+    assert migrations.current_version(v6) == 20
     row = v6.execute("SELECT genre,platform,engine,production_stage,execution_mode FROM projects").fetchone()
     assert tuple(row) == ("", "PC (Steam)", "Unity 2022.3 LTS", "research", "supervised")   # defaults for old rows
     assert v6.execute("SELECT access_mode FROM projects").fetchone()[0] == "open"           # 012: legacy projects stay open

@@ -84,6 +84,7 @@ class StudioOrchestrator:
                                         audit=self.audit, events=self.events)
         self.events.subscribe("task.status_changed", self.workflows.on_task_changed)
         self.workflows.policy = self.policy
+        self.workflows.identity = self.identity
         self.providers = ProviderRegistry()
         self.providers.register(DeterministicProvider())
         self.providers.register(ClaudeAssistedProvider())
@@ -138,6 +139,7 @@ class StudioOrchestrator:
             self.providers.get(_name).gate = self.provider_activation
         self.recovery.executions, self.recovery.unity_runner = self.executions, self.unity_runner
         self.director.policy = self.policy
+        self.director.providers = self.providers
         self.insights = StudioInsights(self)
         self.security = SecurityInsights(self)
         for _name in ("memory", "deliverables", "quality", "releases", "recovery"):
