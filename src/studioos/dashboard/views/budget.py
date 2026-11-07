@@ -2,6 +2,7 @@ import streamlit as st
 
 from ...core.models import ALLOWED_CURRENCIES, BudgetCategory
 from ..components.ui import need_actor, project_picker, run_action, table
+from . import _budget_controls
 
 
 def render(o) -> None:
@@ -70,6 +71,7 @@ def render(o) -> None:
                 if st.form_submit_button("Record usage"):
                     if run_action(lambda: o.budget.add_usage_record(project.id, kind, qty, unit, actor=actor), "Recorded"):
                         st.rerun()
+    _budget_controls.render(o, project, actor, cur)
     st.subheader("Ledger (append-only)")
     table([{"id": e.id, "kind": e.kind.value, "category": e.category.value, "amount": e.amount,
             "currency": e.currency, "reference": e.reference, "approval": e.approval_id,

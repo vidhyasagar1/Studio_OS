@@ -139,6 +139,7 @@ class StudioOrchestrator:
             self.providers.get(_name).gate = self.provider_activation
         self.recovery.executions, self.recovery.unity_runner = self.executions, self.unity_runner
         self.director.policy = self.policy
+        self.messaging.access = self.access
         self.director.providers = self.providers
         self.insights = StudioInsights(self)
         self.security = SecurityInsights(self)

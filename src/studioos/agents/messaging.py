@@ -116,6 +116,22 @@ class AgentMessaging:
             raise NotFoundError(f"message {message_id} not found")
         return _msg(r)
 
+    access = None            # ProjectAccess, injected by the orchestrator
+
+    def visible_messages(self, principal, agent_id: str, direction: str = "inbox", limit: int = 50) -> list[AgentMessage]:
+        """Messages of one agent that a verified person may read: only those that belong to a project the person can at least view.
+        Studio-level messages (no project) are not shown. Used by the dashboard; `inbox`/`sent` stay raw for trusted components."""
+        p = self.identity.verify(principal)
+        if direction not in ("inbox", "sent"):
+            raise ValidationFailed("direction must be 'inbox' or 'sent'")
+        self.agents.get(agent_id)
+        rows = self.inbox(agent_id, limit=limit) if direction == "inbox" else self.sent(agent_id, limit=limit)
+        if self.access is None:
+            raise PermissionDenied("project access is not wired: refusing to show messages")
+        ids = sorted({m.project_id for m in rows if m.project_id is not None})
+        allowed = set(self.access.visible_project_ids(p, ids)) if ids else set()
+        return [m for m in rows if m.project_id in allowed]
+
     def inbox(self, agent_id: str, kind: Optional[str] = None, limit: int = 50) -> list[AgentMessage]:
         q, args = "SELECT * FROM agent_messages WHERE to_agent=?", [agent_id]
         if kind:

@@ -8,9 +8,10 @@ WP1-WP7: audit, central authorization, audit integrity, legacy project transitio
 (DPAPI), real AI provider clients with bounded activation (schema 19; mock-tested only).
 WP8: real Unity validation on a disposable game.
 WP9: Studio Director plans (rule-based, AI-assisted proposals, human approval), outcome-based branching with bounded rework, checkpoints (schema 20).
+WP10: dashboard completion (stored plans, outcomes, budget limits/reservations, backups, messages; role matrix tests).
 
 ## Remaining, in order
-WP10 dashboard completion (17 areas, role matrix tests) - WP11 Windows installation and
+WP11 Windows installation and
 operations (start/stop/backup/restore scripts, isolated fresh-setup test) - WP12 performance and reliability - WP13 full test campaign -
 WP14 documentation set - WP15 final regression, push, verification, final report.
 

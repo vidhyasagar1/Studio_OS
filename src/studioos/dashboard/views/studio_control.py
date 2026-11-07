@@ -6,6 +6,7 @@ import streamlit as st
 from ...core.exceptions import StudioOSError
 
 from ..components.ui import badge, current_principal, md_escape, need_actor, plain, project_picker, run_action, table
+from . import _director_plans
 
 
 def render(o) -> None:
@@ -17,16 +18,18 @@ def render(o) -> None:
         return
     actor = need_actor(o)
     st.write(f"**Execution mode:** {md_escape(project.execution_mode)} · **Access:** {md_escape(project.access_mode)}")
-    tabs = st.tabs(["Plan and workflow", "Scheduler", "Execution history", "Assignments", "Failures and recovery"])
+    tabs = st.tabs(["Plan and workflow", "Stored plans", "Scheduler", "Execution history", "Assignments", "Failures and recovery"])
     with tabs[0]:
         _plan(o, project, actor)
     with tabs[1]:
-        _scheduler(o, project, actor)
+        _director_plans.render(o, project, actor)
     with tabs[2]:
-        _history(o, project)
+        _scheduler(o, project, actor)
     with tabs[3]:
-        _assignments(o, project, actor)
+        _history(o, project)
     with tabs[4]:
+        _assignments(o, project, actor)
+    with tabs[5]:
         _recovery(o, project, actor)
 
 
@@ -115,6 +118,22 @@ def _scheduler(o, project, actor) -> None:
                 st.write(md_escape(res["results"], 500))
             if run_action(go, "Scheduler finished"):
                 st.rerun()
+    if actor:
+        st.subheader("Bounded local autonomy")
+        if project.execution_mode == "bounded_local":
+            st.caption("This project is in bounded_local mode (set by an owner). One step runs ONE eligible task with a local provider "
+                       "under every normal gate; the output still waits for human review. There is no background loop.")
+            conf = st.checkbox("I understand this runs one eligible task now", key="sc_tick_ok")
+            if st.button("Run one bounded autonomous step", key="sc_tick", disabled=not conf):
+                def tick():
+                    o.audit.log(actor, "scheduler.autonomous_tick_requested", "project", str(project.id), category="workflow",
+                                project_id=project.id)
+                    st.write(md_escape(o.scheduler.autonomous_tick(project.id)["results"], 500))
+                if run_action(tick, "Step finished"):
+                    st.rerun()
+        else:
+            st.caption(f"Autonomous steps are off: the project's execution mode is '{md_escape(project.execution_mode)}'. "
+                       "Only an owner can set bounded_local (Projects page).")
     st.subheader("Next actions across the studio")
     table([{"task": t.id, "project": t.project_id, "title": t.title, "status": t.status.value,
             "agent": t.assignee_agent_id} for t in o.scheduler.next_actions(limit=10)], "No actionable tasks.")

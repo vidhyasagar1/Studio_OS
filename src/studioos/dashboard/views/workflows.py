@@ -1,6 +1,7 @@
 import streamlit as st
 
 from ..components.ui import badge, need_actor, project_picker, run_action, table
+from . import _run_outcomes
 
 
 def render(o) -> None:
@@ -21,6 +22,8 @@ def render(o) -> None:
                 st.rerun()
     st.subheader("Workflow templates")
     table([{"id": d.id, "version": d.version, "stages": len(d.stages), "name": d.name} for d in o.workflow_registry.list()])
+    with st.expander("Workflow definitions: versions and administration"):
+        _run_outcomes.definitions(o, actor or need_actor(o))
     runs = o.workflows.list_runs(project.id)
     if not runs:
         st.info("No workflow runs for this project.")
@@ -68,6 +71,7 @@ def render(o) -> None:
         if sc[2].button("Retry stage", key="wf_retry"):
             if run_action(lambda: o.workflows.retry_stage(run.id, stage, actor), "Retried"):
                 st.rerun()
+    _run_outcomes.outcomes(o, run, prog, actor)
     st.subheader("Execution history")
     table([{"at": e.at, "event": e.event, "stage": e.stage_id, "actor": e.actor, "details": str(e.details)}
            for e in reversed(o.workflows.events_for(run.id))])

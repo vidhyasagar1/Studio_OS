@@ -3,6 +3,7 @@ import streamlit as st
 from ...core.health import all_ok, run_health_checks
 from ...core.migrations import current_version, latest_version
 from ..components.ui import need_actor, project_picker, run_action, table
+from . import _backups
 
 
 def render(o) -> None:
@@ -25,6 +26,7 @@ def render(o) -> None:
     if not actor:
         return
     _provider_wizard(o, actor)
+    _backups.render(o, actor)
     st.subheader("Operations")
     c1, c2, c3 = st.columns(3)
     with c1:

@@ -87,3 +87,22 @@ Commands that change governed state ask for the operator name and a hidden passp
 - "session expired / signed out / role changed": sign in again.
 - "path is outside the allowed folders": use a folder under one of the configured roots.
 - Approval refused: must be pending, unexpired, unused, unrevoked, the right category (and project/amount/currency).
+
+
+## Newer controls (final campaign)
+Every control below only collects input: the backend authorizes each action, and a refusal is shown as an error, never a crash.
+* **Scheduler and Studio Director -> Stored plans:** write a structured objective (title, description, criteria, constraints, priority,
+  workflow), choose the planner (`rule_based`, or `ai_assisted` through a LOCAL model only) and store it as a **draft**. A person with
+  approval rights approves or rejects it; an operator then creates the run. *Analyse* lists ready tasks that could run side by side
+  (nothing is started). **Scheduler** tab: *Run the next eligible task*, and *Bounded local autonomy* (only when an owner set the project
+  to `bounded_local`; one step per click, no background loop).
+* **Workflow Management:** *Stage outcomes and checkpoints* - record the outcome of a completed stage (continue / skip later stages /
+  bounded rework) with a note; checkpoints record where a run stood. *Workflow definitions* shows versions and hashes; owners can persist
+  the current definitions.
+* **Budget and Finance:** category limits, reservations (needs an approved scoped approval and a unique reference) and release. Amounts are
+  typed as text and must fit the currency (USD 2 decimals, JPY 0, KWD 3).
+* **AI Workforce -> Messages:** read-only agent messages, limited to projects you can view (people do not send agent messages).
+* **Reports and Settings:** *AI provider setup* (keys are never typed here), *Encrypted backups* (create, verify, restore to a NEW file,
+  remove old ones - owner), log level, demo data.
+Role behaviour is tested for the studio owner/admin, a project-owner operator, a reviewer (approver), a viewer and a signed-out visitor
+on every page (`tests/integration/test_dashboard_wp10.py`).
