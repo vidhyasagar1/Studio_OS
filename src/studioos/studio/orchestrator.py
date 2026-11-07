@@ -18,6 +18,7 @@ from ..core.identity import IdentityService, Permission, Principal
 from ..core.models import Project
 from ..core.exceptions import ValidationFailed
 from ..governance.approval_manager import ApprovalManager
+from ..core.backup_service import BackupService
 from ..governance.audit_manager import AuditManager, load_anchor_key
 from ..governance.budget_manager import BudgetManager
 from ..governance.project_access import ProjectAccess
@@ -106,6 +107,8 @@ class StudioOrchestrator:
                                               scheduler=self.scheduler, audit=self.audit)
         self.unity = UnityRecords(conn, self.tasks.for_component("unity"), audit=self.audit, identity=self.identity, fs=self.fs,
                                   policy=self.policy)
+        self.backups = BackupService(conn, self.settings.db_path, self.settings.backup_dir, policy=self.policy,
+                                     identity=self.identity, audit=self.audit)
         self.projects = ProjectService(conn, self.tasks.for_component("projects"), self.identity, audit=self.audit)
         self.unity_registry = UnityRegistry(conn, self.tasks.for_component("unity_registry"), self.identity, self.fs, audit=self.audit,
                                           policy=self.policy)

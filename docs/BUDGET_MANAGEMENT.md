@@ -14,7 +14,7 @@
 
 ## Rules
 * Everything is in **one currency per project** (`USD EUR GBP CAD AUD JPY CHF SEK`); it is fixed once records exist.
-  Amounts are finite, > 0, at most 2 decimals and bounded (stored as `REAL`; sums are rounded to cents).
+  Amounts are finite, > 0, limited to the currency's decimals (USD 2, JPY 0, KWD 3) and bounded; stored as integer minor units, never rounded.
 * `set_approved_budget`: a verified human with `approve_budget`. The **first** allocation needs nothing else; a **revision**
   also needs an approved, scoped `budget_change` approval (consumed; its max amount must cover the new total). The budget
   cannot go below actual spend plus reservations.
@@ -44,5 +44,5 @@ refused; reservations cannot be altered, reopened or deleted.
 
 ## Limits
 Dashboard: shows approved/planned/actual, the ledger, history and rejections, and records approvals/planned/actual, but has
-**no UI for reservations or category limits yet**. No currency conversion, taxes, forecasting or invoicing. Money is `REAL`,
-not integer minor units. Revoking an approval does not reverse an expenditure already recorded.
+**no UI for reservations or category limits yet**. No currency conversion, taxes, forecasting or invoicing. Money is stored as integer minor units (schema 18).
+Revoking an approval does not reverse an expenditure already recorded.

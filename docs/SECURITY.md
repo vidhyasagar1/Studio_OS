@@ -173,8 +173,9 @@ minimal real-Unity validation now exist; the up-to-date residual risks are in `S
    dashboard layer (services accept plain-string actors for *non-governed* edits such as titles and descriptions;
    those are recorded as unverified in the audit log).
 4. **SQLite protections are tamper-resistant, not tamper-proof.** Triggers and the `operators` table can be changed
-   by anyone with file access. The database and backups are unencrypted.
-5. **Money is stored as `REAL` with 2-decimal validation and rounded sums**, not integer minor units.
+   by anyone with file access. The live database is unencrypted; backups made by StudioOS are encrypted with Windows DPAPI
+   (bound to the Windows user profile, see `BACKUP_RESTORE.md`).
+5. **Money is stored as integer minor units** (schema 18, per-currency precision; see `DATABASE.md`). No payment processing exists.
    Revoking a *consumed* spend approval does not reverse recorded ledger entries.
 6. **Heuristics:** reserved-name blocking and log redaction are pattern-based and can miss novel forms. Markdown
    escaping was verified with AppTest, not a browser.

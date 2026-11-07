@@ -1,6 +1,5 @@
 import streamlit as st
 
-from ...core.database import backup_database
 from ...core.health import all_ok, run_health_checks
 from ...core.migrations import current_version, latest_version
 from ..components.ui import need_actor, run_action, table
@@ -29,7 +28,7 @@ def render(o) -> None:
     c1, c2, c3 = st.columns(3)
     with c1:
         if st.button("Create database backup", key="st_backup"):
-            run_action(lambda: st.write(str(backup_database(o.conn, o.settings.backup_dir))), "Backup created")
+            run_action(lambda: st.write(o.backups.create(actor)["backup_id"]), "Encrypted backup created and verified")
     with c2:
         level = st.selectbox("Log level", ["DEBUG", "INFO", "WARNING", "ERROR"], index=1, key="st_level")
         if st.button("Apply log level", key="st_level_apply"):

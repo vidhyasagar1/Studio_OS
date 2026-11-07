@@ -129,3 +129,5 @@ suite takes ~8 minutes; CRLF working copies with `text=auto`; dashboard pages st
    after migrating them.
 5. Audit anchoring/export, backup encryption, and an authenticated multi-user deployment story (TLS, reverse proxy) if the dashboard
    must ever leave localhost.
+
+> Addendum (final campaign): money is now stored as integer minor units (migration 018, WP5) and backups are encrypted (WP6). The statements above about `REAL` storage and unencrypted backups describe the state at the end of Phase 9.

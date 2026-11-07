@@ -39,7 +39,7 @@ Schema version 18, 53 tables, 75 triggers, 14 agents.
 
 ## Known limitations and remaining risks
 1. In-process trust boundary; agents are configuration, not sandboxed. Local passphrase authentication only; no TLS (dashboard is localhost only).
-2. SQLite and backups are unencrypted; the audit hash chain detects edits/deletes/injection but not truncation of the newest rows, and pre-013 rows are unchained.
+2. The live SQLite database is unencrypted (backups are DPAPI-encrypted and user-profile-bound); the audit hash chain detects edits/deletes/injection but not truncation of the newest rows, and pre-013 rows are unchained.
 3. Legacy `open` projects keep global-permission-only access (and accept plain-string actors) until an administrator transitions them.
 4. Central enforcement is not 100%: agent lifecycle, attestation/verification, operator/settings administration, workflow-definition registration.
 5. Money is exact in arithmetic but stored in `REAL` columns (guarded by triggers); no payment processing exists.

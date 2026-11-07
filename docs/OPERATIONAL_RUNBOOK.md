@@ -17,7 +17,7 @@ backups with an integrity check of the newest, Unity configuration). Health need
 
 ## 2. Backups and restore
 * Create: Reports and Settings -> "Create database backup", or `.venv\Scripts\python.exe -m studioos.studio.main backup`. The backup uses
-  the SQLite backup API and is verified (`PRAGMA integrity_check`). Backups are **unencrypted**; keep `data\backups` out of Git (it is
+  the SQLite backup API and is verified (`PRAGMA integrity_check`). Backups are **encrypted** (Windows DPAPI, tied to this Windows user - see `BACKUP_RESTORE.md`); keep `data\backups` out of Git (it is
   git-ignored).
 * Keep manual backups under a name that does not start with `studioos_` followed by a timestamp, or note that automatic pruning keeps
   the 10 newest `studioos_*.db` files.

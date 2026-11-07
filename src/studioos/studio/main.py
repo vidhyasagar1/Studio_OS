@@ -2,7 +2,7 @@
 
     python -m studioos.studio.main <command> [arg] [--role ROLE]
 
-    init | health | backup | status | agents | workflows | report | unity-check <path>
+    init | health | backup | backup-list | backup-verify <id> | restore <id> --yes [--replace-live] | backup-prune [--keep N] | status | agents | workflows | report | unity-check <path>
     operators                      list operators
     operator-add <name> [--role]   first operator becomes 'owner' (local bootstrap); later ones need an owner
     seed-demo                      create the labelled demo project (needs a signed-in operator)
@@ -21,7 +21,7 @@ import sys
 from typing import Optional, Sequence
 
 from ..core.config import load_settings
-from ..core.database import backup_database, init_db
+from ..core.database import init_db
 from ..core.health import all_ok, run_health_checks
 from ..core.identity import ROLES
 from ..core.logging_config import setup_logging
@@ -55,13 +55,72 @@ def cmd_health(settings, _args) -> int:
     return 0 if all_ok(checks) else 1
 
 
-def cmd_backup(settings, _args) -> int:
-    conn = init_db(settings.db_path)
+def _with_backups(settings, fn) -> int:
+    o = _orch(settings)
     try:
-        print(f"backup written: {backup_database(conn, settings.backup_dir)}")
+        who = _sign_in(o)
+        return fn(o, who)
     finally:
-        conn.close()
-    return 0
+        try:
+            o.close()
+        except Exception:
+            pass
+
+
+def cmd_backup(settings, _args) -> int:
+    """Encrypted, verified backup (needs an operator sign-in). Nothing is ever written unencrypted."""
+    def run(o, who):
+        m = o.backups.create(who)
+        print(f"backup written: {m['backup_id']} (schema {m['schema_version']}, {m['payload_bytes']} bytes, {m['provider']})")
+        return 0
+    return _with_backups(settings, run)
+
+
+def cmd_backup_list(settings, _args) -> int:
+    def run(o, who):
+        for r in o.backups.list(who):
+            print(f"{r['backup_id']}  {r.get('created_at', '-')}  {r.get('kind', '-')}  schema {r.get('schema_version', '-')}  {r['status']}")
+        return 0
+    return _with_backups(settings, run)
+
+
+def cmd_backup_verify(settings, args) -> int:
+    if not args.arg:
+        print("usage: backup-verify <backup id>", file=sys.stderr)
+        return 2
+
+    def run(o, who):
+        r = o.backups.verify(args.arg, who)
+        print(f"OK: {r['backup_id']} schema {r['schema_version']}, restorable={r['restorable']}, needs_migration={r['needs_migration']}")
+        return 0
+    return _with_backups(settings, run)
+
+
+def cmd_restore(settings, args) -> int:
+    """restore <backup id> --yes [--replace-live]. Default: write a new validated database under <backup dir>/restored/."""
+    if not args.arg:
+        print("usage: restore <backup id> --yes [--replace-live]", file=sys.stderr)
+        return 2
+    if not args.yes:
+        print("restoring needs explicit confirmation: add --yes (and --replace-live only with every other StudioOS process stopped)",
+              file=sys.stderr)
+        return 2
+
+    def run(o, who):
+        r = o.backups.restore(args.arg, who, confirm=True, replace_live=bool(args.replace_live))
+        print(f"restored to: {r['restored_to']} (schema {r['schema_version']}, needs_migration={r['needs_migration']})")
+        if r["pre_restore_backup"]:
+            print(f"the previous database was backed up first as {r['pre_restore_backup']}")
+        return 0
+    return _with_backups(settings, run)
+
+
+def cmd_backup_prune(settings, args) -> int:
+    def run(o, who):
+        r = o.backups.apply_retention(who, int(args.keep or 10))
+        print(f"kept {len(r['kept'])}, removed {len(r['removed'])}")
+        return 0
+    return _with_backups(settings, run)
 
 
 def cmd_status(settings, _args) -> int:
@@ -168,7 +227,8 @@ def cmd_unity_check(settings, args) -> int:
     return 0 if rep.valid else 1
 
 
-COMMANDS = {"init": cmd_init, "health": cmd_health, "backup": cmd_backup, "status": cmd_status,
+COMMANDS = {"init": cmd_init, "health": cmd_health, "backup": cmd_backup, "backup-list": cmd_backup_list, "backup-verify": cmd_backup_verify,
+            "restore": cmd_restore, "backup-prune": cmd_backup_prune, "status": cmd_status,
             "agents": cmd_agents, "workflows": cmd_workflows, "report": cmd_report,
             "operators": cmd_operators, "operator-add": cmd_operator_add, "seed-demo": cmd_seed_demo,
             "unity-check": cmd_unity_check}
@@ -179,6 +239,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("command", choices=sorted(COMMANDS))
     parser.add_argument("arg", nargs="?", default=None)
     parser.add_argument("--role", default=None)
+    parser.add_argument("--yes", action="store_true")
+    parser.add_argument("--replace-live", action="store_true")
+    parser.add_argument("--keep", default=None)
     try:
         args = parser.parse_args(argv)
     except SystemExit as e:

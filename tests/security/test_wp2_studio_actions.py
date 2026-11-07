@@ -8,6 +8,7 @@ from studioos.governance.policy_manager import STUDIO_ACTIONS
 from tests.conftest import PASSPHRASE
 
 DENIED = (PermissionDenied, AuthenticationError)
+FAKE_BACKUP = "studioos_20260101T000000Z_abcdef12"
 
 
 def principals(o):
@@ -48,6 +49,15 @@ def cases(o):
         "settings.demo_data": (lambda who: o.seed_demo(who),
                                {"viewer", "agent", "system-scheduler", "system-workflow", "system-registry", "name-string", "none"},
                                "operator"),
+        # backups: the positive paths and the DPAPI behaviour are covered in test_wp6_backup.py
+        "backup.create": (lambda who: o.backups.create(who), {"viewer", "agent", "system-scheduler", "system-workflow",
+                                                              "system-registry", "name-string", "none"}, "operator"),
+        "backup.verify": (lambda who: o.backups.verify(FAKE_BACKUP, who), {"viewer", "agent", "system-scheduler", "system-workflow",
+                                                                           "system-registry", "name-string", "none"}, "operator"),
+        "backup.list": (lambda who: o.backups.list(who), {"viewer", "agent", "system-scheduler", "system-workflow",
+                                                          "system-registry", "name-string", "none"}, "operator"),
+        "backup.restore": (lambda who: o.backups.restore(FAKE_BACKUP, who, confirm=True), everyone - {"owner"}, "owner"),
+        "backup.retention": (lambda who: o.backups.apply_retention(who, 1), everyone - {"owner"}, "owner"),
         "workflow.register_definitions": (lambda who: o.workflows.register_definitions(who),
                                           everyone - {"owner", "system-workflow"}, "system-workflow"),
     }

@@ -115,7 +115,7 @@ def test_cli_end_to_end(tmp_path, monkeypatch, capsys):
     assert main(["seed-demo"]) == 1                              # wrong passphrase
     monkeypatch.setenv("STUDIOOS_OPERATOR_PASSPHRASE", "correct horse battery staple")
     assert main(["seed-demo"]) == 0
-    assert main(["backup"]) == 0 and list((tmp_path / "bk").glob("*.db"))
+    assert main(["backup"]) == 0 and list((tmp_path / "bk").glob("*.sobak"))
     capsys.readouterr()
     assert main(["status"]) == 0
     assert json.loads(capsys.readouterr().out)["projects"] == 1

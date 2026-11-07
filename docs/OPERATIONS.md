@@ -37,8 +37,10 @@ The new services (scheduler, director, recovery, release readiness...) are partl
 (structured, secrets redacted). Unity run output is under the evidence root (`data\evidence\unity_runs\<project>\<run>\`).
 
 ## Backups and restore
-`backup` creates a consistent copy in `data\backups`. Backups are unencrypted. To restore: stop the app, copy a backup over
-`data\studioos.db`, start (migrations run forward only).
+`backup` (needs an operator sign-in) creates an encrypted, verified backup plus manifest in `data\backups`; `backup-list`,
+`backup-verify <id>`, `restore <id> --yes [--replace-live]` and `backup-prune --keep N` complete the set. Restoring writes a new
+validated file by default; `--replace-live` backs up the current database first and swaps atomically (stop every StudioOS process
+first). Read `BACKUP_RESTORE.md`, especially its limits: backups are bound to the Windows user profile.
 
 ## Feature status
 | Feature | State |
