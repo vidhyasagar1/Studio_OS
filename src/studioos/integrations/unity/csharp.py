@@ -35,8 +35,10 @@ _FIELD = re.compile(r"(?:^|(?<=[{};]))\s*(?:\[SerializeField\]\s*)?(?:(?:public|
 _COMPONENT_REF = re.compile(r"(?:GetComponent|AddComponent|FindObjectOfType|RequireComponent)\s*"
                             r"(?:<\s*|\(\s*typeof\s*\(\s*)(\w+)")
 _USING = re.compile(r"^\s*using\s+([\w.]+)\s*;", re.M)
-_COMPILER_ERR = re.compile(r"(?P<file>[^\s(]+\.cs)\((?P<line>\d+),(?P<col>\d+)\):\s*(?P<sev>error|warning)\s+"
-                           r"(?P<code>CS\d+):\s*(?P<msg>.*)")
+# The file token must START at a line start or after whitespace and is at most 300 characters: without that anchor a long run of
+# non-space characters is re-scanned from every position (quadratic; a 10 MB crafted log took ~170 s - found by the WP12 measurements).
+_COMPILER_ERR = re.compile(r"(?:^|(?<=\s))(?P<file>[^\s(]{1,300}\.cs)\((?P<line>\d+),(?P<col>\d+)\):\s*(?P<sev>error|warning)\s+"
+                           r"(?P<code>CS\d+):\s*(?P<msg>.*)", re.M)
 _MONO = re.compile(r":\s*(?:[\w.]*\.)?MonoBehaviour\b|:\s*(?:[\w.]*\.)?ScriptableObject\b")
 _NOT_METHODS = {"if", "for", "foreach", "while", "switch", "using", "lock", "catch", "return"}
 

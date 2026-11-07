@@ -19,12 +19,69 @@ _fallback_lock = threading.RLock()
 _counter = itertools.count()
 
 
+class _Result:
+    """A fully fetched query result. Reading it later never touches the shared connection, so one thread cannot disturb a statement
+    another thread is stepping (the cause of `InterfaceError: bad parameter or other API misuse` found by the WP12 thread test)."""
+    __slots__ = ("_rows", "_pos", "lastrowid", "rowcount", "description", "arraysize")
+
+    def __init__(self, rows, lastrowid, rowcount, description):
+        self._rows, self._pos = rows, 0
+        self.lastrowid, self.rowcount, self.description, self.arraysize = lastrowid, rowcount, description, 1
+
+    def fetchone(self):
+        if self._pos >= len(self._rows):
+            return None
+        self._pos += 1
+        return self._rows[self._pos - 1]
+
+    def fetchall(self):
+        rest, self._pos = self._rows[self._pos:], len(self._rows)
+        return rest
+
+    def fetchmany(self, size=None):
+        n = self.arraysize if size is None else size
+        chunk = self._rows[self._pos:self._pos + n]
+        self._pos += len(chunk)
+        return chunk
+
+    def __iter__(self):
+        return iter(self.fetchall())
+
+    def close(self) -> None:
+        self._rows = []
+
+
 class StudioConnection(sqlite3.Connection):
-    """sqlite3 connection that carries its own re-entrant write lock."""
+    """sqlite3 connection that carries its own re-entrant lock. One connection is shared by every thread of the process (the dashboard
+    runs sessions in threads over one orchestrator), and sqlite3 statements are not safe to step concurrently, so EVERY call runs under
+    this lock and `execute` returns a fully fetched result. A thread inside `transaction()` holds the lock for the whole block, so other
+    threads wait instead of seeing half-finished work."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.studio_lock = threading.RLock()
+
+    def execute(self, sql, *args):
+        with self.studio_lock:
+            cur = super().execute(sql, *args)
+            rows = cur.fetchall() if cur.description is not None else []
+            return _Result(rows, cur.lastrowid, cur.rowcount, cur.description)
+
+    def executemany(self, sql, *args):
+        with self.studio_lock:
+            return super().executemany(sql, *args)
+
+    def executescript(self, script):
+        with self.studio_lock:
+            return super().executescript(script)
+
+    def commit(self):
+        with self.studio_lock:
+            return super().commit()
+
+    def rollback(self):
+        with self.studio_lock:
+            return super().rollback()
 
 
 def utcnow() -> datetime:

@@ -10,6 +10,7 @@ WP8: real Unity validation on a disposable game.
 WP9: Studio Director plans (rule-based, AI-assisted proposals, human approval), outcome-based branching with bounded rework, checkpoints (schema 20).
 WP10: dashboard completion (stored plans, outcomes, budget limits/reservations, backups, messages; role matrix tests).
 WP11: Windows operations (start/stop/status/backup/restore scripts, INSTALLATION.md, real-script tests).
+WP12: performance and reliability (regex DoS fix, thread-safe connection, race and crash tests, PERFORMANCE.md).
 
 ## Remaining, in order
 WP12 performance and reliability - WP13 full test campaign -
