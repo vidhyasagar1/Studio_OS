@@ -83,3 +83,14 @@ def test_edits_validate_and_status_cannot_be_edited_directly(tm, proj):
     with pytest.raises(ValidationFailed):
         tm.update_task(t.id, tm.owner, status="completed")                        # must go through transition()
     assert tm.get_task(t.id, tm.owner).status == S.DRAFT
+
+
+def test_project_name_and_description_have_length_limits(tm):
+    with pytest.raises(ValidationFailed):
+        tm.create_project("x" * 201)
+    with pytest.raises(ValidationFailed):
+        tm.create_project("ok", "d" * 20_001)
+    with pytest.raises(ValidationFailed):
+        tm.create_project("   ")
+    assert tm.create_project("x" * 200).name == "x" * 200
+    assert [p.name for p in tm.list_projects() if len(p.name) > 200] == []

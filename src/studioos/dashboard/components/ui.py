@@ -47,7 +47,7 @@ PAGE_HELP = {
     "Settings": "Read-only configuration. Secrets are never shown.",
     "Scheduler and Studio Director": "Plan and run work step by step. The scheduler is sequential; the director only proposes.",
     "System Health": "Database, backups, audit chain and component checks.",
-    "Task Management": "Create tasks, submit them, assign agents and track progress. Sign in (sidebar) to make changes.",
+    "Task Management": "Create tasks, submit them, assign agents and track progress. Changes need a signed-in operator (sidebar).",
     "Workflow Management": "Multi-stage workflows and their runs.",
 }
 
@@ -205,11 +205,23 @@ def project_picker(o, key: str, allow_all: bool = False) -> Optional[Project]:
     return chosen
 
 
+def _uniform_columns(rows: list[dict]) -> list[dict]:
+    """A column that mixes bool/int/str makes Arrow conversion fail (and log errors): show such columns as text."""
+    mixed = set()
+    for key in {k for r in rows for k in r}:
+        kinds = {type(r.get(key)) for r in rows if r.get(key) is not None}
+        if len(kinds) > 1 and kinds != {int, float}:
+            mixed.add(key)
+    if not mixed:
+        return rows
+    return [{k: (None if v is None else str(v)) if k in mixed else v for k, v in r.items()} for r in rows]
+
+
 def table(rows: list[dict], empty: str = "Nothing to show yet.") -> None:
     if not rows:
         st.caption(empty)
     else:
-        st.dataframe(rows, hide_index=True, width="stretch")
+        st.dataframe(_uniform_columns(rows), hide_index=True, width="stretch")
 
 
 def lines(text: str) -> list[str]:

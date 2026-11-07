@@ -15,7 +15,7 @@ from ..core.models import TaskComment, TaskDeliverable
 from ..core.models import (ActionCategory, AgentStatus, Project, Task, TaskHistoryEntry,
                            TaskPriority, TaskStatus, TERMINAL_STATUSES)
 from .dependency_manager import DependencyManager
-from .task_validator import (can_transition, clean_list, normalize_due_date,
+from .task_validator import (MAX_TEXT, MAX_TITLE, can_transition, clean_list, normalize_due_date,
                              validate_for_submission, validate_text_fields)
 
 # approval_category is deliberately NOT updatable here: it is a governance control and can only be
@@ -67,6 +67,10 @@ class TaskManager:
                        unity_path: Optional[str] = None, actor: Actor = "human") -> Project:
         if not name or not name.strip():
             raise ValidationFailed("project name required")
+        if len(name) > MAX_TITLE:
+            raise ValidationFailed(f"project name longer than {MAX_TITLE} characters")
+        if len(description or "") > MAX_TEXT:
+            raise ValidationFailed("project description too long")
         with transaction(self.conn):
             try:
                 cur = self.conn.execute(
@@ -369,11 +373,16 @@ class TaskManager:
     def _set_status(self, task: Task, new: TaskStatus, actor: Actor, note: str,
                     gate_approval_id: Optional[int] = None) -> None:
         now, name = utcnow_iso(), actor_name(actor)
+        # Compare-and-set on the status this move was validated against: two concurrent callers that both read
+        # the same state must not both apply their move (duplicate history/audit rows, conflicting outcomes).
         if gate_approval_id is not None:
-            self.conn.execute("UPDATE tasks SET status=?, updated_at=?, gate_approval_id=? WHERE id=?",
-                              (new.value, now, gate_approval_id, task.id))
+            cur = self.conn.execute("UPDATE tasks SET status=?, updated_at=?, gate_approval_id=? WHERE id=? AND status=?",
+                                    (new.value, now, gate_approval_id, task.id, task.status.value))
         else:
-            self.conn.execute("UPDATE tasks SET status=?, updated_at=? WHERE id=?", (new.value, now, task.id))
+            cur = self.conn.execute("UPDATE tasks SET status=?, updated_at=? WHERE id=? AND status=?",
+                                    (new.value, now, task.id, task.status.value))
+        if cur.rowcount != 1:
+            raise InvalidTransition(f"task {task.id} changed while this move was being applied; reload and retry")
         self.conn.execute(
             "INSERT INTO task_history (task_id,from_status,to_status,actor,note,at) VALUES (?,?,?,?,?,?)",
             (task.id, task.status.value, new.value, name, note, now))

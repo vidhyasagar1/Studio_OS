@@ -10,9 +10,15 @@ Not every page was exercised by hand (see QA_PROGRESS.md for what was and was no
 | B3 | Medium | "Create task" silently did nothing under "All projects" or when signed out | form required a specific project and gave no feedback | form has its own Project dropdown; warning when signed out/no project | `tests/integration/test_task_submit_flow.py` |
 | B4 | Medium | "Submit" button hidden for non-draft tasks, with no explanation | button only rendered for drafts | always shown, disabled with a reason; status shown in the Task dropdown; "next step" hint | browser test (disabled state asserted) |
 | B5 | Medium | Invalid priority / status raised bare `ValueError` instead of `ValidationFailed` (would crash dashboard `run_action`, which only catches `StudioOSError`) | direct `TaskPriority(x)` / `TaskStatus(x)` conversion | `_enum()` helper in `task_manager.py` | `tests/unit/test_task_edge_cases.py` |
+| B6 | Medium | A project could be created with a 300-character name (task titles are capped at 200) | no length validation in `TaskManager.create_project` | name <= 200 chars, description <= 20,000 | `tests/unit/test_task_edge_cases.py::test_project_name_and_description_have_length_limits`, `test_projects_create_validate_persist` (browser) |
+| B7 | Medium | Agents page: after Pause/Resume the table kept the old state, and the agent card never showed the lifecycle state | no rerun after the action; state not displayed on the card | rerun after success; "Lifecycle state" line on the card | `test_agent_pause_resume_updates_the_page_and_database` (browser) |
+| B8 | Low | Settings tables with mixed bool/int/str "value" columns raised `pyarrow.ArrowInvalid` in the server log on every render | `st.dataframe` given a mixed-type column | `_uniform_columns()` in `ui.table()` converts mixed columns to text | `tests/unit/test_dashboard_table.py` |
+| B9 | High | Concurrent moves on the same task all applied (5 parallel `submit` calls all succeeded; duplicate history/audit rows; conflicting review outcomes possible) | check-then-write: status was validated before the transaction and written unconditionally | compare-and-set `UPDATE ... WHERE status=?`; a stale move raises `InvalidTransition` and rolls back | `tests/integration/test_concurrency_qa.py` |
 
 ## Observations (not changed - behaviour is a product decision)
 - Cancelling a task without a reason is allowed (the note is optional).
 - Past due dates are accepted.
 - Duplicate task titles in one project are allowed.
 - A running dashboard process keeps old code until restarted (`scripts\stop.bat` / `scripts\start.bat`).
+- Memory manager (`_set_status`) uses the same read-then-write shape as the task bug B9. It was NOT changed or concurrency-tested in this pass: recommended follow-up.
+- Streamlit renders tables on a canvas, so table text cannot be asserted from the DOM; browser tests verify persistence through the database and selectors instead.

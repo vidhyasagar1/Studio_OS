@@ -30,6 +30,7 @@ def render(o) -> None:
     sel = select_obj("Agent", shown, format_func=lambda a: f"{a.name} ({a.id})", key="ag_sel")
     st.subheader(md_escape(sel.name))
     badge(sel.status.value)
+    st.caption(f"Lifecycle state: {rows[sel.id]['state']}")
     st.markdown("**Mission:** " + md_escape(sel.mission, 600))
     cols = st.columns(3)
     cols[0].markdown("**Responsibilities**\n" + "\n".join(f"- {md_escape(x)}" for x in sel.responsibilities))
@@ -53,9 +54,11 @@ def render(o) -> None:
     if actor:
         c1, c2 = st.columns(2)
         if c1.button("Pause", key="ag_pause"):
-            run_action(lambda: o.agents.pause(sel.id, actor), f"{sel.id} paused")
+            if run_action(lambda: o.agents.pause(sel.id, actor), f"{sel.id} paused"):
+                st.rerun()
         if c2.button("Resume", key="ag_resume"):
-            run_action(lambda: o.agents.resume(sel.id, actor), f"{sel.id} resumed")
+            if run_action(lambda: o.agents.resume(sel.id, actor), f"{sel.id} resumed"):
+                st.rerun()
         if sel.status == AgentStatus.ACTIVE:
             if st.button("Deactivate", key="ag_off"):
                 if run_action(lambda: o.agents.deactivate(sel.id, actor), f"{sel.id} deactivated"):
