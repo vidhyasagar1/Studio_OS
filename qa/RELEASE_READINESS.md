@@ -12,12 +12,12 @@ Verdict: **READY WITH LIMITATIONS** (for the areas tested). Not a production-rea
   workflow initialize/start/cancel, budget (spend without approval refused), hostile search input, agent pause/resume, operator creation and sign-in.
 - Concurrency: single-use approval, parallel task/project creation, concurrent submit.
 
-## Defects found and fixed: 9 (see BUG_REPORT.md), each with a regression test
+## Defects found and fixed: 10 (see BUG_REPORT.md), each with a regression test
 Highest severity: B9 concurrent task moves (fixed), B1/B2 selection reset and invisible notices (fixed).
 
 ## Outstanding limitations
 1. Scheduler/Director, Production/Unity, Memory writes, Budget set/reserve with a valid approval and workflow stage outcomes were not driven end to end in the browser.
-2. Memory manager has the same read-then-write shape that caused B9; not tested under concurrency.
+2. Memory concurrency: fixed and tested (B10). Other managers (budget ledger, approvals decide, workflows) were checked only for the single-use approval path.
 3. No full role x operation matrix through the UI; backend authorization relies on the existing security suite.
 4. Database restore, backup scheduling and real Unity/external providers were not exercised (by design).
 5. Responsive checks detect overflow and exceptions, not visual quality; screenshots in qa/evidence/ (not committed) were only spot-checked by eye.

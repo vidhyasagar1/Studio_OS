@@ -217,8 +217,14 @@ class MemoryManager:
         if to == VS.HUMAN_REVIEWED:
             prov["reviewed_by"], prov["reviewed_at"] = who.id, prov[f"{to.value}_at"]
         with transaction(self.conn):
-            self.conn.execute("UPDATE memory_entries SET verification_status=?, trust=?, provenance=? WHERE id=?",
-                              (to.value, _TRUST[to], json.dumps(prov), entry.id))
+            # Compare-and-set on the status AND version the caller actually looked at: a concurrent or stale caller must not
+            # double-apply the move, nor certify content that was edited after it was read.
+            res = self.conn.execute(
+                "UPDATE memory_entries SET verification_status=?, trust=?, provenance=? "
+                "WHERE id=? AND version=? AND verification_status=?",
+                (to.value, _TRUST[to], json.dumps(prov), entry.id, entry.version, entry.verification_status.value))
+            if res.rowcount != 1:
+                raise ConflictError(f"entry {entry.id} changed while it was being {to.value.replace('_', ' ')}; re-read and retry")
             self._event(entry.id, entry.verification_status, to, who.id, note)
             self._audit(who, action, entry.id, entry.project_id, note=note)
             self._audit(who, "memory.provenance_changed", entry.id, entry.project_id, from_trust=entry.trust,
@@ -262,6 +268,9 @@ class MemoryManager:
         prov = {**old.provenance, "superseded_by_entry": new_id, "superseded_by": who.id, "superseded_at": utcnow_iso()}
         a, b = sorted((old_id, new_id))
         with transaction(self.conn):
+            now_old, now_new = self._get(old_id), self._get(new_id)                 # re-read under the write lock
+            if (now_old.verification_status, now_old.version) != (old.verification_status, old.version)                     or now_new.version != new.version or VS.SUPERSEDED in (now_old.verification_status, now_new.verification_status):
+                raise ConflictError(f"entry {old_id} or {new_id} changed while superseding; re-read and retry")
             self.conn.execute("UPDATE memory_entries SET verification_status='superseded', superseded_by=?, provenance=? "
                               "WHERE id=?", (new_id, json.dumps(prov), old_id))
             self._event(old_id, old.verification_status, VS.SUPERSEDED, who.id, note or f"superseded by #{new_id}")

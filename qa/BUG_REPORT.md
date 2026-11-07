@@ -14,11 +14,12 @@ Not every page was exercised by hand (see QA_PROGRESS.md for what was and was no
 | B7 | Medium | Agents page: after Pause/Resume the table kept the old state, and the agent card never showed the lifecycle state | no rerun after the action; state not displayed on the card | rerun after success; "Lifecycle state" line on the card | `test_agent_pause_resume_updates_the_page_and_database` (browser) |
 | B8 | Low | Settings tables with mixed bool/int/str "value" columns raised `pyarrow.ArrowInvalid` in the server log on every render | `st.dataframe` given a mixed-type column | `_uniform_columns()` in `ui.table()` converts mixed columns to text | `tests/unit/test_dashboard_table.py` |
 | B9 | High | Concurrent moves on the same task all applied (5 parallel `submit` calls all succeeded; duplicate history/audit rows; conflicting review outcomes possible) | check-then-write: status was validated before the transaction and written unconditionally | compare-and-set `UPDATE ... WHERE status=?`; a stale move raises `InvalidTransition` and rolls back | `tests/integration/test_concurrency_qa.py` |
+| B10 | High | Memory verification: (a) 6 concurrent `verify` calls all applied (duplicate events/audit); (b) a human who read v1 could verify v2 - content edited after they read it became authoritative unseen; (c) concurrent `supersede` crashed with a raw sqlite `IntegrityError` (not an application error) | `_set_status` and `supersede` validated against a stale read and wrote unconditionally | compare-and-set on status AND version in `_set_status`; `supersede` re-reads both entries under the write lock; losers get `ConflictError` | `tests/integration/test_memory_concurrency_qa.py` |
 
 ## Observations (not changed - behaviour is a product decision)
 - Cancelling a task without a reason is allowed (the note is optional).
 - Past due dates are accepted.
 - Duplicate task titles in one project are allowed.
 - A running dashboard process keeps old code until restarted (`scripts\stop.bat` / `scripts\start.bat`).
-- Memory manager (`_set_status`) uses the same read-then-write shape as the task bug B9. It was NOT changed or concurrency-tested in this pass: recommended follow-up.
+- Memory manager concurrency was fixed and tested in a follow-up (B10).
 - Streamlit renders tables on a canvas, so table text cannot be asserted from the DOM; browser tests verify persistence through the database and selectors instead.

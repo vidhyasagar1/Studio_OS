@@ -27,5 +27,5 @@ Screenshots (desktop + mobile, every page, two roles) are written to `qa/evidenc
 ## Not done (honest gaps)
 - Scheduler/Director, Production/Unity and Memory create/verify, Budget set/reserve with a valid approval, Workflow stage outcomes were only render + click-all tested, not exercised end to end in the browser.
 - No full role x operation matrix through the UI (only viewer/signed-out "cannot change anything" and operator/approver on approvals).
-- Memory manager concurrency (see BUG_REPORT observations) and database restore were not tested.
+- Database restore was not tested. Memory concurrency is covered (B10).
 - No test against a real Unity project or external provider (by design).
