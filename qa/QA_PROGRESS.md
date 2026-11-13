@@ -29,3 +29,15 @@ Screenshots (desktop + mobile, every page, two roles) are written to `qa/evidenc
 - No full role x operation matrix through the UI (only viewer/signed-out "cannot change anything" and operator/approver on approvals).
 - Database restore was not tested. Memory concurrency is covered (B10).
 - No test against a real Unity project or external provider (by design).
+
+## Pass 3: security investigation (S1) and Kanban redesign
+Status: fixes implemented and verified, NOT committed (awaiting founder review of qa/SECURITY_REPORT.md).
+- Phase 1 authentication/security: fresh-browser audit of 15 URLs; cause, fixes and tests in `qa/SECURITY_REPORT.md`.
+- Phase 2/3 Task Management and Kanban: one filtered data source for table, board and metrics; 280px scrolling columns; verified at 1920/1366/768/390.
+- Tests: audit 10 failed -> 46 pass; +9 visibility, +8 board consistency, +25 real-browser tests. Full suite (browser on): 1198 passed, 6 skipped, 0 failed.
+- Evidence: qa/evidence/AFTER_board_{desktop,laptop,tablet,mobile}.png, AFTER_anonymous_tasks_gate.png (untracked, never commit).
+- Not yet done (phase 4 of the resume prompt): browser QA of Scheduler/Director, Production/Unity writes, Memory writes, budget set/reserve, workflow outcomes. Resume there after the founder approves the commit.
+
+## Pass 4 (autonomous completion mission) - phase 1: remaining security audit
+Done: audit-event filtering (S2), backend-enforced production-area reads (S3), 12 new tests, full suite 1211 passed / 6 skipped / 0 failed.
+Next: browser coverage for Scheduler, Production writes, Memory, Budget, Workflow; remaining audit data types; docs; release scripts.

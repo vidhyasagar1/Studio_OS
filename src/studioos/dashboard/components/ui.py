@@ -30,6 +30,11 @@ div[data-testid="stForm"] {border-radius:12px; padding:1rem 1.2rem;}
 div.stButton > button, div[data-testid="stFormSubmitButton"] > button {border-radius:8px; font-weight:600;}
 div.stButton > button:disabled {opacity:.45;}
 h2 {padding-bottom:.2rem;}
+.st-key-kanban [data-testid="stHorizontalBlock"] {flex-wrap:nowrap !important; overflow-x:auto; gap:1rem; padding-bottom:.9rem; align-items:flex-start;}
+.st-key-kanban [data-testid="stColumn"] {flex:0 0 280px !important; width:280px !important; min-width:280px !important;
+    background:#10141d; border:1px solid #262D3D; border-radius:12px; padding:.75rem;}
+.st-key-kanban [data-testid="stColumn"] [data-testid="stVerticalBlockBorderWrapper"] {background:#1a2030; border-radius:10px;}
+.st-key-kanban p {overflow-wrap:anywhere;}
 </style>
 """
 

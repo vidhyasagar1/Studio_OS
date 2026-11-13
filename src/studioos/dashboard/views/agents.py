@@ -1,7 +1,7 @@
 import streamlit as st
 
 from ...core.models import AgentStatus
-from ..components.ui import page_header, select_obj, badge, demo_notice, md_escape, need_actor, plain, run_action, table
+from ..components.ui import page_header, current_principal, select_obj, badge, demo_notice, md_escape, need_actor, plain, run_action, table
 from . import _messages
 
 
@@ -18,7 +18,7 @@ def render(o) -> None:
     stat = c2.selectbox("Status", ["All", "active", "inactive"], key="ag_stat")
     shown = [a for a in agents if (dept == "All" or a.department == dept)
              and (stat == "All" or a.status.value == stat)]
-    rows = {r["id"]: r for r in o.insights.workforce()}
+    rows = {r["id"]: r for r in o.insights.workforce(current_principal(o))}
     table([{"id": a.id, "name": a.name, "role": a.role, "department": a.department, "state": rows[a.id]["state"],
             "current task": rows[a.id]["current_task"], "open tasks": rows[a.id]["open_tasks"],
             "last execution": rows[a.id]["last_execution"], "executions": rows[a.id]["executions"],

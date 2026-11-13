@@ -136,7 +136,7 @@ def _scheduler(o, project, actor) -> None:
                        "Only an owner can set bounded_local (Projects page).")
     st.subheader("Next actions across the studio")
     table([{"task": t.id, "project": t.project_id, "title": t.title, "status": t.status.value,
-            "agent": t.assignee_agent_id} for t in o.scheduler.next_actions(limit=10)], "No actionable tasks.")
+            "agent": t.assignee_agent_id} for t in o.insights.next_actions(current_principal(o), limit=10)], "No actionable tasks.")
 
 
 def _history(o, project) -> None:
@@ -172,19 +172,20 @@ def _assignments(o, project, actor) -> None:
 
 def _recovery(o, project, actor) -> None:
     from ...core.models import TaskStatus
-    rep = o.recovery.failure_report(project.id)
+    R = o.reads(current_principal(o))              # backend-enforced project visibility
+    rep = R.failure_report(project.id)
     st.subheader("Failed tasks")
     table(rep["failed_tasks"], "No failed tasks.")
     st.subheader("Stalled tasks")
     table(rep["stalled"], "No stalled tasks.")
     st.subheader("Partial work (started, no recorded outcome)")
-    table(o.recovery.partial_work(project.id), "No partial work detected.")
+    table(R.partial_work(project.id), "No partial work detected.")
     candidates = (o.tasks.list_tasks(project_id=project.id, status=TaskStatus.FAILED, principal=current_principal(o))
                   + o.tasks.list_tasks(project_id=project.id, status=TaskStatus.IN_PROGRESS, principal=current_principal(o)))
     if candidates:
         t = select_obj("Inspect a task", candidates, key="sc_rc_task",
                          format_func=lambda x: f"#{x.id} {x.title} [{x.status.value}]"[:90])
-        info = o.recovery.inspect_failed_task(t.id)
+        info = R.inspect_failed_task(t.id)
         badge(info["status"])
         st.write("**Advice:** " + md_escape(info["advice"], 400) + f" · retries left: {info['retries_left']}")
         table(info["failures"], "No failures recorded.")
@@ -201,7 +202,7 @@ def _recovery(o, project, actor) -> None:
                 if run_action(lambda: o.recovery.cancel_task(t.id, actor, reason), "Task cancelled"):
                     st.rerun()
     st.subheader("Checkpoints")
-    cps = o.recovery.checkpoints(project.id, limit=20)
+    cps = R.checkpoints(project.id, limit=20)
     table([{"id": c["id"], "label": c["label"], "task": c["task_id"], "at": c["at"],
-            "valid": o.recovery.validate_checkpoint(c["id"])["valid"]} for c in cps], "No checkpoints recorded.")
+            "valid": R.validate_checkpoint(c["id"])["valid"]} for c in cps], "No checkpoints recorded.")
     plain("A checkpoint is a record for people and tools; StudioOS never resumes partial work automatically.")

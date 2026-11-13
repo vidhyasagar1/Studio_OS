@@ -42,7 +42,7 @@ def render(o) -> None:
         table([{"at": e.at, "actor": e.actor, "verified": bool(e.actor_verified), "action": e.action,
                 "result": e.result, "project": e.project_id} for e in ov["recent_audit"]],
               "No activity recorded yet.")
-    nxt = o.scheduler.next_actions(limit=8)
+    nxt = o.insights.next_actions(current_principal(o), limit=8)
     st.subheader("Next actions")
     table([{"task": t.id, "title": t.title, "status": t.status.value, "priority": t.priority.value,
             "agent": t.assignee_agent_id, "due": t.due_date} for t in nxt], "No actionable tasks.")

@@ -5,6 +5,32 @@ from ..components.ui import (page_header, select_obj, badge, current_principal, 
                              run_action, table, visible_projects)
 
 
+# Every task status belongs to exactly one metric group, so the tiles always add up to "Tasks shown".
+METRIC_GROUPS = (("Draft", ("draft",)), ("Queued", ("pending", "ready", "assigned")),
+                 ("Active", ("in_progress", "review", "revision_required")), ("Done", ("completed", "cancelled")),
+                 ("Needs attention", ("blocked", "failed")))
+BOARD_CARDS_PER_COLUMN = 30
+
+
+def _board(board: dict) -> None:
+    """Kanban: fixed-width columns inside a horizontally scrolling container (see the static CSS), one bordered card per task.
+    All task text is untrusted and goes through md_escape."""
+    with st.container(key="kanban"):
+        cols = st.columns(len(board))
+        for col, (status_name, items) in zip(cols, board.items()):
+            with col:
+                st.markdown(f"**{status_name.replace('_', ' ').title()}**  \n{len(items)} task{'' if len(items) == 1 else 's'}")
+                if not items:
+                    st.caption("No tasks in this column.")
+                for t in items[:BOARD_CARDS_PER_COLUMN]:
+                    with st.container(border=True):
+                        st.markdown(f"**#{t.id}** {md_escape(t.title, 90)}")
+                        st.caption(md_escape(f"{t.priority.value} priority - " + (t.assignee_agent_id or "unassigned")
+                                             + (f" - due {t.due_date}" if t.due_date else ""), 120))
+                if len(items) > BOARD_CARDS_PER_COLUMN:
+                    st.caption(f"+{len(items) - BOARD_CARDS_PER_COLUMN} more (use the filters or the List view)")
+
+
 def render(o) -> None:
     page_header("Task Management")
     project = project_picker(o, "tk_proj", allow_all=True)
@@ -37,24 +63,18 @@ def render(o) -> None:
                      "approval": ("waiting for " + t.approval_category.value) if t.id in waiting else
                                  (t.approval_category.value + " (granted)" if t.approval_category and t.gate_approval_id
                                   else (t.approval_category.value if t.approval_category else ""))})
-    counts = {}
-    for r in rows:
-        counts[r["status"]] = counts.get(r["status"], 0) + 1
-    m = st.columns(4)
-    m[0].metric("Tasks shown", len(rows))
-    m[1].metric("Draft (to submit)", counts.get("draft", 0))
-    m[2].metric("In progress", counts.get("in_progress", 0))
-    m[3].metric("Completed", counts.get("completed", 0))
+    counts: dict[str, int] = {}
+    for t in tasks:
+        counts[t.status.value] = counts.get(t.status.value, 0) + 1
+    m = st.columns(len(METRIC_GROUPS) + 1)
+    m[0].metric("Tasks shown", len(tasks))
+    for col, (label, members) in zip(m[1:], METRIC_GROUPS):
+        col.metric(label, sum(counts.get(s, 0) for s in members), help="Statuses: " + ", ".join(members))
     view = st.radio("View", ["List", "Board"], horizontal=True, key="tk_view")
     if view == "List":
         table(rows, "No tasks match.")
     else:
-        board = o.insights.task_board(project.id if project else None)
-        cols = st.columns(len(board))
-        for col, (status_name, items) in zip(cols, board.items()):
-            col.markdown(f"**{status_name.replace('_', ' ')}** ({len(items)})")
-            for item in items[:30]:
-                col.markdown(f"- #{item.id} {md_escape(item.title, 60)}")
+        _board(o.insights.board_from(tasks))                      # the SAME filtered list as the table and the metrics
 
     actor = None
     with st.expander("Create task"):

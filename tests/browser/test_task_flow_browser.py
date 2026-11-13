@@ -42,7 +42,7 @@ def test_create_then_submit_a_task_in_the_real_browser(app, browser):
 def test_task_page_has_no_horizontal_overflow(app, browser, name):
     w, h = SIZES[name]
     browser.send("Emulation.setDeviceMetricsOverride", width=w, height=h, deviceScaleFactor=1, mobile=name == "mobile")
-    load(browser, app, "tasks", "Task Management")
+    _signed_in_tasks(browser, app)                                       # the page is only rendered for a signed-in operator
     time.sleep(2)
     over = browser.js("document.documentElement.scrollWidth - window.innerWidth")
     assert over <= 4, f"{name} {w}x{h}: page is {over}px wider than the viewport"

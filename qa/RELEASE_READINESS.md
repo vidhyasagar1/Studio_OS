@@ -1,29 +1,27 @@
-# StudioOS release readiness (QA pass 2)
+# StudioOS release readiness (QA pass 3, after finding S1)
 
-Verdict: **READY WITH LIMITATIONS** (for the areas tested). Not a production-readiness claim for the whole product.
+## Verdict: NOT YET RELEASE-READY. Needs your review of `SECURITY_REPORT.md`, then a clean final run.
+Reasons: this QA pass previously reported "ready with limitations" while a **critical authorization bypass (S1)** was present: members-only
+task titles and approval subjects were visible to signed-out visitors. That verdict was wrong. S1 and the unusable Kanban board are now fixed
+and tested, but the audit that found S1 only covered the data it planted, and an anonymous mode still exists at the service API
+(see "Remaining vulnerabilities"). I am not marking the product release-ready until you have reviewed those.
 
-## What was verified (actual results)
-- Full suite with the real-browser tests enabled, run twice during this pass; the final run's failures were investigated and fixed
-  (2 caused by my own changes: an over-broad wording edit and a variable name flagged by the secret scan; 1 order-dependent test; 1 sanity guard).
-- 14 dashboard pages x 4 screen sizes (1920x1080, 1366x768, 768x1024, 390x844) x 2 roles: no exceptions, no horizontal overflow.
-- Every enabled button on every page clicked: no page crashes. Every tab on every page opened.
-- Read-only users (viewer, signed-out) clicked every mutating control: database snapshot unchanged.
-- Journeys with database verification: task create/submit, project create/validate/add member, approvals (requester refused, approver decides),
-  workflow initialize/start/cancel, budget (spend without approval refused), hostile search input, agent pause/resume, operator creation and sign-in.
-- Concurrency: single-use approval, parallel task/project creation, concurrent submit.
+## What is fixed and proven (actual results)
+- S1: 10 audit cases failed before the fix; all 46 pass after (every page x anonymous / non-member viewer / non-member approver).
+- Real browser, fresh profile each test: all 15 direct URLs show only the sign-in gate; the Board cannot be reached signed out; sign-out,
+  refresh and a new browser all end the session; wrong credentials never open one; Alice/Vera cannot see Eclipse tasks on 5 pages.
+- Kanban: columns >= 260px, title width >= 150px, board scrolls inside its own container, no page overflow at 1920/1366/768/390; board columns,
+  cards and metric tiles all equal "Tasks shown"; filters apply identically to list, board and metrics.
+- Concurrency (tasks, memory, budget, workflow): 24 tests, 4 defect groups fixed earlier (B9-B12).
+- Last full run (browser enabled) before the fixes in this section's tests were adjusted: see `SECURITY_REPORT.md` and the report in chat for the final number.
 
-## Defects found and fixed: 12 (see BUG_REPORT.md), each with a regression test
-Highest severity: B9 concurrent task moves (fixed), B1/B2 selection reset and invisible notices (fixed).
-
-## Outstanding limitations
-1. Scheduler/Director, Production/Unity, Memory writes, Budget set/reserve with a valid approval and workflow stage outcomes were not driven end to end in the browser.
-2. Memory concurrency: fixed and tested (B10). Budget ledger and workflow engine concurrency: tested, two defects fixed (B11, B12). Provider activations, scheduler/director and audit-chain appends were not tested concurrently.
-3. No full role x operation matrix through the UI; backend authorization relies on the existing security suite.
-4. Database restore, backup scheduling and real Unity/external providers were not exercised (by design).
-5. Responsive checks detect overflow and exceptions, not visual quality; screenshots in qa/evidence/ (not committed) were only spot-checked by eye.
-6. The dashboard has no automatic code reload in this setup: restart (scripts\stop.bat, scripts\start.bat) after updating.
-
-## Final full-suite result
-1090 passed, 6 skipped, 1 failed: `tests/browser/test_browser.py::test_project_isolation_in_the_browser` (pre-existing test, flaky by its own commit
-history `5c540dc`; the page stayed on Overview after sidebar navigation). It passed 3/3 when rerun alone. Treated as a known flake, not a regression;
-it is unrelated to the files changed in this pass.
+## Remaining vulnerabilities and limitations
+1. Service API anonymous mode (`principal=None` reads legacy `open` projects) still exists by documented design; the dashboard no longer reaches it.
+   Legacy open projects in existing databases remain readable by direct service callers until moved to members-only.
+2. The exposure audit scanned tasks, memory, approvals, budget notes, milestones and project names/descriptions. Deliverables, Unity records,
+   release plans, quality reports and audit-event details were not scanned for cross-project leakage.
+3. Trusted internal components (scheduler, policy, reports) still read across projects by design.
+4. No TLS or remote hardening (localhost only); sessions are per Streamlit session with an 8h TTL.
+5. Not driven end to end in the browser: Scheduler/Director, Production/Unity writes, Memory writes, budget set/reserve with a valid approval,
+   workflow stage outcomes. Database restore not tested. Provider activations, scheduler/director and audit-chain appends not tested concurrently.
+6. One pre-existing flaky browser test (`test_project_isolation_in_the_browser`) failed once under load in an earlier full run and passed alone.

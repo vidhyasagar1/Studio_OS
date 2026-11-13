@@ -217,3 +217,27 @@ Central project-action policy, anonymous vs infrastructure access, project-isola
 duties, exact minor-unit money arithmetic with DB guards, audit hash chain with verifier and health check, correlation ids, persisted
 session registry, key-based secret redaction, operator administration with self-change and last-owner guards, per-project provider
 grants, controlled open -> members transition. Limits and residual risks: `SECURITY_MODEL.md` section 11.
+
+## 6f. Dashboard authentication gate and visibility-filtered read models (QA finding S1)
+- **Gate:** no dashboard page, navigation entry or data is rendered for an unauthenticated visitor on any URL (`dashboard/app.py`). Only the
+  sign-in form and one line of text are shown. A refresh or a new browser is a new session and needs a new sign-in; sign-out revokes the
+  session server-side.
+- **Visibility filtering in the service layer:** `StudioInsights.task_board`, `next_actions`, `workforce`, `project_agents`, `approvals` and
+  `pending_approvals` take the caller's principal (required argument) and return only data of projects the caller may view; approvals are
+  never listed to a signed-out caller. Before this, the Board, Overview/Scheduler "next actions", the Agents "current task" column and the
+  Approvals page read through trusted, membership-blind services and showed members-only data to anyone (see `qa/SECURITY_REPORT.md`).
+- **Demo data** is created members-only and owned by the operator who loads it; it is no longer readable when signed out.
+- **Residual risk:** the service API keeps its documented anonymous mode (`principal=None` reads legacy `open` projects); the dashboard can no
+  longer reach it, but direct callers can. Move legacy open projects to members-only. Trusted internal components still read across projects.
+- **Audit events (pass 4):** `StudioInsights.audit_events(principal, ...)` returns only entries about projects the caller may view
+  (the project is taken from `project_id`, or from the entity for `project`, `approval` and `task` entries, whose `project_id` column is
+  empty); studio-wide entries are shown to signed-in callers, nothing to signed-out ones. The Overview "Recent audit events" and the
+  Approvals "Audit trail" use it; the latter used to list every project's approval events.
+- **Production-area reads (pass 4):** deliverables, release plans, quality gates, Unity records and recovery data are read through
+  `orchestrator.reads(principal)` (`studio/scoped_reads.py`), which checks project visibility in the backend and raises `PermissionDenied`
+  (audited) for anyone who cannot view the project, whatever id they pass. A test forbids dashboard views from calling the raw services.
+  The raw services remain trusted internal components (writes are gated by `PolicyManager` as before).
+- **Legacy open projects:** unchanged by design (documented rule 10i). Migration is explicit and never silent: Security and Access shows
+  each open project with a recommended membership list, and "Make members-only" needs confirmation and records an audit event.
+- Tests: `tests/security/test_anonymous_exposure.py`, `tests/security/test_insights_visibility.py`,
+  `tests/integration/test_task_board_consistency.py`, `tests/browser/test_auth_and_board_browser.py`.

@@ -48,7 +48,8 @@ def test_demo_seed_is_labelled_idempotent_and_human_only(orch):
     p = orch.seed_demo(orch.people.owner)
     assert p.is_demo and p.name == DEMO_PROJECT_NAME and "not real production" in p.name
     assert orch.seed_demo(orch.people.operator).id == p.id
-    rep = orch.reports.project_report(p.id)
+    assert p.id not in orch.insights.visible_project_ids(None)                    # members-only: not readable when signed out
+    rep = orch.reports.project_report(p.id, principal=orch.people.owner)
     assert rep["tasks_by_status"]["completed"] == 0 and rep["executions"]["scheduled"] == 0
     assert rep["workflows"][0]["mode"] == "planning_only" and rep["workflows"][0]["percent"] == 0
 

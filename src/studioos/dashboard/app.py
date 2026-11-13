@@ -69,6 +69,7 @@ st.sidebar.title("🎮 StudioOS")
 sidebar_auth(orchestrator)
 st.sidebar.caption("Records and coordinates work. Registered agents are definitions, not running AIs. "
                    "Signed-in identity is verified; names typed anywhere else carry no authority.")
+signed_in = current_principal(orchestrator) is not None
 nav = st.navigation({
     "Studio": [
         _page(overview, "Studio Overview", "overview", default=True),
@@ -88,5 +89,11 @@ nav = st.navigation({
         _page(system_health, "System Health", "system_health"),
         _page(reports_settings, "Reports and Settings", "reports_settings"),
     ],
-}, expanded=True)  # 14 pages: do not hide any behind 'View more'
+}, expanded=True, position="sidebar" if signed_in else "hidden")  # 14 pages: do not hide any behind 'View more'
+if not signed_in:
+    # AUTHENTICATION GATE: no page is rendered for an unauthenticated visitor, whatever URL was requested. Pages and their
+    # read models also enforce project visibility on their own (defence in depth), but nothing is shown here at all.
+    st.title("🎮 StudioOS")
+    st.info("Sign in with your operator name and passphrase (sidebar) to continue. Nothing is shown until you are signed in.")
+    st.stop()
 nav.run()

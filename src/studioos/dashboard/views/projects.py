@@ -57,7 +57,7 @@ def render(o) -> None:
     st.subheader("Milestones")
     table([m.model_dump() for m in o.projects.milestones(p.id)], "No milestones yet.")
     st.subheader("Team (agents with open tasks in this project)")
-    table(o.insights.project_agents(p.id), "No agents are assigned to open tasks.")
+    table(o.insights.project_agents(p.id, current_principal(o)), "No agents are assigned to open tasks.")
     st.subheader("Access control")
     if p.access_mode == "open":
         st.warning("This project is OPEN (legacy): any operator with the global permission can act on it. "
@@ -130,6 +130,6 @@ def render(o) -> None:
                 st.json(o.unity_inspect(path.strip()))
         except StudioOSError as e:
             st.error(md_escape(e, 500))
-    builds = o.unity.builds(p.id)
+    builds = o.reads(current_principal(o)).unity_builds(p.id)
     table([b.model_dump() for b in builds], "No build records. A build is only recorded with evidence.")
 

@@ -31,7 +31,8 @@ def render(o) -> None:
 
 
 def _unity(o, project, actor) -> None:
-    rec = o.unity_registry.find(project.id)
+    R = o.reads(current_principal(o))              # backend-enforced project visibility
+    rec = R.unity_project(project.id)
     st.write("**Allowed Unity folders:** " + ", ".join(md_escape(str(r)) for r in o.fs.roots("unity")))
     if rec is None:
         st.info("No Unity project is registered for this project.")
@@ -72,7 +73,8 @@ def _unity(o, project, actor) -> None:
 
 
 def _assets(o, project, actor) -> None:
-    rows = o.unity_registry.assets(project.id)
+    R = o.reads(current_principal(o))              # backend-enforced project visibility
+    rows = R.unity_assets(project.id)
     st.caption("An asset listed here is a plan. It is only 'imported' after its file is found inside the registered "
                "Unity project; review and approval are human decisions.")
     table([{"id": a.id, "name": a.name, "type": a.asset_type, "status": a.status, "review": a.review_state,
@@ -98,15 +100,16 @@ def _assets(o, project, actor) -> None:
 
 
 def _runs(o, project, actor) -> None:
+    R = o.reads(current_principal(o))              # backend-enforced project visibility
     stt = o.unity_runner.status()
     (st.success if stt["operational"] else st.info)("Unity execution: " + md_escape(stt["reason"]))
-    runs = o.unity_runner.runs(project.id)
+    runs = R.unity_runs(project.id)
     table([{"id": r.id, "kind": r.kind, "status": r.status, "target": r.build_target or r.configuration,
             "unity": r.unity_version, "exit": r.exit_code, "errors": r.errors, "warnings": r.warnings,
             "tests": f"{r.test_passed}/{r.test_total}" if r.test_total is not None else "",
             "started": r.started_at, "finished": r.finished_at, "detail": r.detail} for r in runs],
           "No Unity runs recorded.")
-    if actor and stt["operational"] and o.unity_registry.find(project.id):
+    if actor and stt["operational"] and R.unity_project(project.id):
         open_tasks = [x for x in o.tasks.list_tasks(project_id=project.id, principal=current_principal(o))
                       if x.status.value not in ("completed", "cancelled") and not x.archived_at]
         if not open_tasks:
@@ -124,18 +127,19 @@ def _runs(o, project, actor) -> None:
                               "Tests finished - see status above"):
                     st.rerun()
     st.subheader("Manually recorded builds and ingested test files")
-    table([b.model_dump() for b in o.unity.builds(project.id)], "No manually recorded builds.")
-    table([t.model_dump() for t in o.unity.test_runs(project.id)], "No ingested test result files.")
+    table([b.model_dump() for b in R.unity_builds(project.id)], "No manually recorded builds.")
+    table([t.model_dump() for t in R.unity_test_runs(project.id)], "No ingested test result files.")
 
 
 def _deliverables(o, project, actor) -> None:
-    items = o.deliverables.list(project.id)
+    R = o.reads(current_principal(o))              # backend-enforced project visibility
+    items = R.deliverables(project.id)
     table([{"id": d.id, "type": d.type, "title": d.title, "status": d.status, "version": d.current_version,
             "approved version": d.approved_version, "agent": d.agent_id, "task": d.task_id} for d in items],
           "No deliverables yet.")
     st.caption("Task completion is not acceptance: only a human review approves a deliverable, and approved content is "
                "never replaced silently.")
-    unaccepted = o.deliverables.unaccepted_completed_tasks(project.id)
+    unaccepted = R.unaccepted_completed_tasks(project.id)
     if unaccepted:
         st.warning(f"{len(unaccepted)} completed task(s) have deliverables that are not approved.")
         table(unaccepted)
@@ -151,11 +155,11 @@ def _deliverables(o, project, actor) -> None:
         return
     d = select_obj("Open deliverable", items, format_func=lambda x: f"#{x.id} {x.title} [{x.status}]"[:100], key="dl_sel")
     badge(d.status)
-    for v in o.deliverables.versions(d.id):
+    for v in R.deliverable_versions(d.id):
         with st.expander(f"Version {v.version} by {md_escape(v.author)} ({v.author_type})"):
             plain(v.content or v.location)
     st.write("**Review history**")
-    table(o.deliverables.reviews(d.id), "No reviews yet.")
+    table(R.deliverable_reviews(d.id), "No reviews yet.")
     if not actor:
         return
     note = st.text_input("Review note", key="dl_note")
@@ -175,8 +179,9 @@ def _deliverables(o, project, actor) -> None:
 
 
 def _gates(o, project, actor) -> None:
+    R = o.reads(current_principal(o))              # backend-enforced project visibility
     st.caption("Each gate has measurable criteria computed from stored evidence. A gate never passes on task status alone.")
-    for g in o.quality.status(project.id):
+    for g in R.quality_status(project.id):
         with st.expander(f"{g.gate_type.replace('_', ' ')} - {g.status}", expanded=g.status == "failed"):
             table(g.results or [{"id": c["id"], "description": c["description"], "passed": None, "detail": "not evaluated"}
                                 for c in g.criteria])
@@ -186,8 +191,9 @@ def _gates(o, project, actor) -> None:
 
 
 def _release(o, project, actor) -> None:
+    R = o.reads(current_principal(o))              # backend-enforced project visibility
     st.warning("StudioOS prepares releases; it never publishes. 'approved for publish' only records a human decision.")
-    plans = o.releases.list(project.id)
+    plans = R.releases(project.id)
     table([{"id": p.id, "version": p.version, "status": p.status, "build run": p.build_run_id,
             "approval": p.approval_id} for p in plans], "No release plans yet.")
     if actor:
@@ -198,7 +204,7 @@ def _release(o, project, actor) -> None:
     if not plans:
         return
     plan = select_obj("Release plan", plans, format_func=lambda p: f"{p.version} [{p.status}]", key="rl_sel")
-    ready = o.releases.readiness(plan.id)
+    ready = R.release_readiness(plan.id)
     (st.success if ready["ready"] else st.error)("Ready for candidate" if ready["ready"] else "Not ready")
     for b in ready["blockers"]:
         st.write("- " + md_escape(b))
@@ -209,7 +215,7 @@ def _release(o, project, actor) -> None:
             if run_action(lambda k=key, d=done: o.releases.set_item(plan.id, k, d, actor), "Checklist updated"):
                 st.rerun()
     if actor:
-        runs = [r for r in o.unity_runner.runs(project.id, "build") if r.status == "succeeded"]
+        runs = [r for r in R.unity_runs(project.id, "build") if r.status == "succeeded"]
         if runs:
             r = select_obj("Attach a verified build", runs, format_func=lambda x: f"run #{x.id} {x.finished_at}", key="rl_run")
             if st.button("Attach build", key="rl_attach"):

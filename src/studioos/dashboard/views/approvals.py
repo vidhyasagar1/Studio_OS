@@ -3,7 +3,7 @@ import streamlit as st
 from ...core.models import ActionCategory, ApprovalStatus
 from ...governance.approval_manager import SCOPED_CATEGORIES
 from ...governance.policy_manager import POLICY_TABLE
-from ..components.ui import page_header, select_obj, badge, md_escape, need_actor, plain, run_action, table, visible_projects
+from ..components.ui import page_header, current_principal, select_obj, badge, md_escape, need_actor, plain, run_action, table, visible_projects
 
 
 def render(o) -> None:
@@ -11,7 +11,7 @@ def render(o) -> None:
     st.caption("Only a signed-in, authorized human can decide or revoke. Agents, system identities and typed names "
                "are refused. Approvals are single-use, category-specific, scoped (spend) and expire.")
     actor = need_actor(o)
-    pending = o.approvals.pending()
+    pending = o.insights.pending_approvals(current_principal(o))
     st.subheader(f"Pending ({len(pending)})")
     if not pending:
         st.caption("No pending approvals.")
@@ -56,7 +56,7 @@ def render(o) -> None:
                     st.rerun()
     st.subheader("History")
     flt = st.selectbox("Filter", ["all"] + [s.value for s in ApprovalStatus], key="ap_filter")
-    rows = o.approvals.list(None if flt == "all" else ApprovalStatus(flt))
+    rows = o.insights.approvals(current_principal(o), None if flt == "all" else ApprovalStatus(flt))
     table([{"id": a.id, "category": a.category.value, "subject": a.subject, "status": a.status.value,
             "requested_by": a.requested_by, "decided_by": a.decided_by, "used": a.consumed,
             "revoked": a.revoked, "expires": a.expires_at} for a in rows], "No approvals recorded.")
@@ -70,4 +70,4 @@ def render(o) -> None:
                     st.rerun()
     st.subheader("Audit trail")
     table([{"at": e.at, "actor": e.actor, "verified": e.actor_verified, "action": e.action, "approval": e.entity_id}
-           for e in o.audit.query(category="approval", limit=30)], "No approval audit entries.")
+           for e in o.insights.audit_events(current_principal(o), limit=30, category="approval")], "No approval audit entries.")

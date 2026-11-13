@@ -203,6 +203,11 @@ class StudioOrchestrator:
         from ..integrations.unity import inspect_source_structure
         return inspect_source_structure(self.policy.resolve_path(principal, "unity", raw_path, must_be="dir"))
 
+    def reads(self, principal):
+        """Principal-bound reads of project data (deliverables, releases, quality, Unity records); see scoped_reads.py."""
+        from .scoped_reads import ScopedReads
+        return ScopedReads(self, principal)
+
     def seed_demo(self, actor: Principal) -> Project:
         """Create a clearly-labelled demo project with a planning-only workflow. Idempotent.
         Requires a verified human operator."""
@@ -213,6 +218,7 @@ class StudioOrchestrator:
         project = self.tasks.create_project(
             DEMO_PROJECT_NAME, "Demo data. Tasks are planned only; no work has been executed.",
             is_demo=True, actor=actor)
+        self.access.bootstrap(project.id, actor)           # members-only: demo tasks are never readable by signed-out visitors
         run = self.workflows.initialize("RPG_GAME_PRODUCTION", project.id, actor, mode="planning_only")
         self.workflows.start(run.id, actor)
         return project

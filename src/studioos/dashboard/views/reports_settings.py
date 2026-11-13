@@ -1,7 +1,7 @@
 """Reports and Settings: persisted-data reports, release readiness, provider status and system configuration."""
 import streamlit as st
 
-from ..components.ui import page_header, md_escape, project_picker, table
+from ..components.ui import page_header, current_principal, md_escape, project_picker, table
 from . import quality, settings
 
 
@@ -46,7 +46,7 @@ def _progress(o) -> None:
 def _agents(o) -> None:
     st.caption("From stored state. 'Executions' counts recorded execution attempts, not live AI activity; no agent runs "
                "autonomously.")
-    table([{k: v for k, v in r.items() if k != "capabilities"} for r in o.insights.workforce()], "No agents loaded.")
+    table([{k: v for k, v in r.items() if k != "capabilities"} for r in o.insights.workforce(current_principal(o))], "No agents loaded.")
 
 
 def _budget(o) -> None:
@@ -67,18 +67,19 @@ def _release(o) -> None:
     project = project_picker(o, "rp_release")
     if project is None:
         return
-    plans = o.releases.list(project.id)
+    R = o.reads(current_principal(o))              # backend-enforced project visibility
+    plans = R.releases(project.id)
     if not plans:
         st.info("No release plan exists for this project.")
     for p in plans:
-        r = o.releases.readiness(p.id)
+        r = R.release_readiness(p.id)
         st.subheader(f"Release {md_escape(p.version)} - {p.status}")
         (st.success if r["ready"] else st.error)("Ready" if r["ready"] else f"{len(r['blockers'])} blocker(s)")
         for b in r["blockers"]:
             st.write("- " + md_escape(b))
     st.subheader("Quality gates")
     table([{"gate": g.gate_type, "status": g.status, "evaluated by": g.evaluated_by, "at": g.evaluated_at}
-           for g in o.quality.status(project.id)])
+           for g in R.quality_status(project.id)])
 
 
 def _providers(o) -> None:

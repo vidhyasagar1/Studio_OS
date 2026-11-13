@@ -98,8 +98,10 @@ def test_load_demo_data_button_creates_labelled_project(tmp_path):
     assert c.execute("SELECT actor, actor_verified FROM audit_log WHERE action='project.created'"
                      ).fetchone()[:] == ("Oscar Operator", 1)
     c.close()
-    at2 = make(tmp_path, "projects").run()
+    at2 = make(tmp_path, "projects", actor="operator").run()                       # the operator who loaded it still sees it, labelled
     assert not at2.exception and any("DEMO DATA" in w.value for w in at2.warning)
+    at3 = make(tmp_path, "projects").run()                                         # demo data is members-only: signed-out sees nothing
+    assert not at3.exception and not any("DEMO DATA" in w.value for w in at3.warning)
 
 
 def test_empty_overview_shows_zero_not_fabricated_activity(tmp_path):
@@ -146,7 +148,8 @@ def test_full_app_sign_in_flow(tmp_path, monkeypatch):
     at = AppTest.from_file(str(APP), default_timeout=90).run()
     assert not at.exception, at.exception
     assert any("No operators exist yet" in w.value for w in at.sidebar.warning)
-    assert any("StudioOS Studio" in h.value for h in at.header)      # overview header = configured studio name
+    assert not any("StudioOS Studio" in h.value for h in at.header)  # nothing of the overview before sign-in
+    assert any("Nothing is shown until you are signed in" in i.value for i in at.info)   # only the authentication gate
     c = init_db(tmp_path / "app.db")
     IdentityService(c).create_operator("Vidhya", "owner", PASSPHRASE)
     c.close()
@@ -160,6 +163,7 @@ def test_full_app_sign_in_flow(tmp_path, monkeypatch):
     at.sidebar.button[0].click().run()
     assert not at.exception
     assert any("Signed in: Vidhya" in s.value for s in at.sidebar.success)
+    assert any("StudioOS Studio" in h.value for h in at.header)      # overview header = configured studio name, after sign-in
 
 
 def test_the_provider_wizard_shows_status_never_a_secret_and_files_governed_requests_only(tmp_path):

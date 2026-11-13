@@ -113,7 +113,12 @@ def test_every_page_loads_in_a_real_browser_without_exceptions(app, browser):
 
 
 def test_navigation_between_pages_works_from_the_sidebar(app, browser):
-    load(browser, app, "overview", "StudioOS")
+    load(browser, app, "", "Operator name")
+    time.sleep(1.5)                                                      # let the first script run finish before typing
+    assert browser.js("document.querySelectorAll('[data-testid=\"stSidebarNav\"] a').length") == 0   # no navigation before sign-in
+    sign_in(browser, "Oscar Operator")
+    browser.wait_for("document.body.innerText.includes('Signed in: Oscar Operator')", what="sign-in")
+    browser.wait_for("document.querySelectorAll('[data-testid=\"stSidebarNav\"] a').length >= 14", what="the navigation after sign-in")
     links = browser.js("[...document.querySelectorAll('[data-testid=\"stSidebarNav\"] a')].map(a=>a.innerText.trim())")
     assert "Production and Unity" in links and "Scheduler and Studio Director" in links and len(links) >= 14
     browser.click_text("a", "Projects")
@@ -122,15 +127,23 @@ def test_navigation_between_pages_works_from_the_sidebar(app, browser):
 
 
 def test_hostile_text_never_executes_in_the_browser(app, browser):
-    expect = {"projects": "Open project", "overview": "Project health", "tasks": "Task Management",
-              "production": "Production and Unity"}
-    for path, text in expect.items():
-        load(browser, app, path, text)
+    # Pages need a signed-in operator; one sign-in, then sidebar navigation (a URL load would start a new, signed-out session).
+    load(browser, app, "", "Operator name")
+    time.sleep(1.5)
+    sign_in(browser, "Oscar Operator")
+    browser.wait_for("document.body.innerText.includes('Signed in: Oscar Operator')", what="sign-in")
+    expect = {"Projects": "Open project", "Studio Overview": "Project health", "Task Management": "Task Management",
+              "Production and Unity": "Production and Unity"}
+    for nav, text in expect.items():
+        browser.wait_for("document.querySelectorAll('[data-testid=\"stSidebarNav\"] a').length >= 14", what="the navigation")
+        browser.click_text("a", nav)
+        browser.wait_for(f"document.body.innerText.includes({text!r})", what=f"page {nav}")
         time.sleep(2)
-        assert browser.js("window.__pwned === undefined"), f"/{path}: injected script ran"
-        assert browser.js("document.title !== 'PWNED'"), f"/{path}: title was hijacked"
+        assert browser.js("window.__pwned === undefined"), f"{nav}: injected script ran"
+        assert browser.js("document.title !== 'PWNED'"), f"{nav}: title was hijacked"
     # open each hostile project on the Projects page: its name/description are rendered by the page itself
-    load(browser, app, "projects", "Open project")
+    browser.click_text("a", "Projects")
+    browser.wait_for("document.body.innerText.includes('Open project')", what="the Projects page")
     for i in range(len(HOSTILE)):
         browser.type_into('input[aria-label="Open project"]', f"hostile-{i}")
         time.sleep(0.8)
@@ -180,7 +193,9 @@ def pick_project(browser, query: str) -> int:
 
 def test_project_isolation_in_the_browser(app, browser):
     load(browser, app, "projects", "Operator name")
-    assert pick_project(browser, "Secret") == 0 and "Secret Strict" not in browser.text()      # signed out
+    time.sleep(2)
+    assert browser.js("document.querySelectorAll('input[aria-label=\"Open project\"]').length") == 0       # signed out: only the gate,
+    assert "Secret Strict" not in browser.text() and "Open Legacy" not in browser.text()                   # no project of any kind
     sign_in(browser, "Alice Approver")                                                         # signed in, not a member
     browser.wait_for("document.body.innerText.includes('Signed in: Alice Approver')")
     time.sleep(2)

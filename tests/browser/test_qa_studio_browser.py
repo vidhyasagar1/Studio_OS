@@ -108,7 +108,7 @@ def browser(tmp_path):
 
 def sign_in_as(browser, base, name):
     browser.goto(f"{base}/")
-    browser.wait_for("document.body.innerText.includes('Operator name') && document.body.innerText.includes('Studio overview')",
+    browser.wait_for("document.body.innerText.includes('Operator name') && document.body.innerText.includes('Nothing is shown until')",
                      what="sign-in form")
     time.sleep(1.0)                                   # let the first script run finish so it cannot reset the typed fields
     browser.type_into('input[aria-label="Operator name"]', name)
@@ -395,11 +395,17 @@ SNAPSHOT = ("select (select count(*) from tasks)||'/'||(select count(*) from pro
 
 @pytest.mark.parametrize("who", ["Vera Viewer", None])
 def test_read_only_users_cannot_change_anything_by_clicking_everything(qa_app, browser, who):
-    if who:
-        sign_in_as(browser, qa_app["url"], who)
-    else:
+    if not who:
+        # signed out: no page renders at all; the only control is "Sign in". Clicking it with empty fields must change nothing.
         browser.goto(f"{qa_app['url']}/")
-        browser.wait_for("document.body.innerText.includes('Studio overview')")
+        browser.wait_for("document.body.innerText.includes('Nothing is shown until')")
+        before = db_rows(qa_app, SNAPSHOT)
+        assert browser.js("[...document.querySelectorAll('[data-testid=\"stMain\"] button')].length") == 0
+        browser.click_text("button", "Sign in")
+        time.sleep(1.5)
+        assert not exceptions(browser) and db_rows(qa_app, SNAPSHOT) == before
+        return
+    sign_in_as(browser, qa_app["url"], who)
     before = db_rows(qa_app, SNAPSHOT)
     audit_before = db_rows(qa_app, "select count(*) from audit_log")[0][0]
     clicked = 0
