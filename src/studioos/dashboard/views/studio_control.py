@@ -5,7 +5,7 @@ import streamlit as st
 
 from ...core.exceptions import StudioOSError
 
-from ..components.ui import page_header, select_obj, badge, current_principal, md_escape, need_actor, plain, project_picker, run_action, table
+from ..components.ui import reads, page_header, select_obj, badge, current_principal, md_escape, need_actor, plain, project_picker, run_action, table
 from . import _director_plans
 
 
@@ -80,12 +80,12 @@ def _plan(o, project, actor) -> None:
                     st.session_state.pop(state_key, None)
                     st.rerun()
     st.subheader("Workflow runs")
-    runs = o.workflows.list_runs(project.id)
+    runs = reads(o).workflow_runs(project.id)
     table([{"run": r.id, "workflow": r.workflow_id, "status": r.status.value, "mode": r.mode} for r in runs],
           "No workflow runs for this project.")
     if runs and actor:
         run = select_obj("Run", runs, key="sc_run", format_func=lambda r: f"#{r.id} {r.workflow_id} [{r.status.value}]")
-        prog = o.workflows.progress(run.id)
+        prog = reads(o).workflow_progress(run.id)
         st.progress(prog["percent"] / 100, text=f"{prog['completed']}/{prog['total']} stages completed")
         ops = [("Start", lambda: o.workflows.start(run.id, actor)), ("Pause", lambda: o.workflows.pause(run.id, actor)),
                ("Resume", lambda: o.workflows.resume(run.id, actor)),
@@ -142,11 +142,11 @@ def _scheduler(o, project, actor) -> None:
 def _history(o, project) -> None:
     st.subheader("Scheduler decisions")
     table([{"at": d.at, "task": d.task_id, "decision": d.decision, "reason": d.reason}
-           for d in o.scheduler.decisions(project_id=project.id, limit=50)], "The scheduler has not evaluated anything yet.")
+           for d in reads(o).scheduler_decisions(project.id, limit=50)], "The scheduler has not evaluated anything yet.")
     st.subheader("Executions")
     rows = []
     for t in o.tasks.list_tasks(project_id=project.id, principal=current_principal(o)):
-        for e in o.executions.list_for_task(t.id):
+        for e in reads(o).task_executions(t.id):
             rows.append({"execution": e.id, "task": t.id, "agent": e.agent_id, "provider": e.provider,
                          "status": e.status.value, "AI executed (attested)": e.ai_executed, "verified": e.verified,
                          "error": e.error[:120]})

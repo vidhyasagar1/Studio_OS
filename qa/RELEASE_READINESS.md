@@ -1,27 +1,30 @@
-# StudioOS release readiness (QA pass 3, after finding S1)
+# StudioOS release readiness (QA pass 4)
 
-## Verdict: NOT YET RELEASE-READY. Needs your review of `SECURITY_REPORT.md`, then a clean final run.
-Reasons: this QA pass previously reported "ready with limitations" while a **critical authorization bypass (S1)** was present: members-only
-task titles and approval subjects were visible to signed-out visitors. That verdict was wrong. S1 and the unusable Kanban board are now fixed
-and tested, but the audit that found S1 only covered the data it planted, and an anonymous mode still exists at the service API
-(see "Remaining vulnerabilities"). I am not marking the product release-ready until you have reviewed those.
+## Verdict: NOT a production release. Usable as a LOCAL, single-machine studio tool within the limits below.
+"Release-ready" is withheld because the definition of done requires every module's controls and journeys to be exercised end to end and the real
+integrations (Unity editor, AI providers) to be verified. Those are not, and several browser journeys are still service-level only.
+No known critical or high-severity defect is open, but the security audit is not proven exhaustive (see `SECURITY_REPORT.md`).
 
-## What is fixed and proven (actual results)
-- S1: 10 audit cases failed before the fix; all 46 pass after (every page x anonymous / non-member viewer / non-member approver).
-- Real browser, fresh profile each test: all 15 direct URLs show only the sign-in gate; the Board cannot be reached signed out; sign-out,
-  refresh and a new browser all end the session; wrong credentials never open one; Alice/Vera cannot see Eclipse tasks on 5 pages.
-- Kanban: columns >= 260px, title width >= 150px, board scrolls inside its own container, no page overflow at 1920/1366/768/390; board columns,
-  cards and metric tiles all equal "Tasks shown"; filters apply identically to list, board and metrics.
-- Concurrency (tasks, memory, budget, workflow): 24 tests, 4 defect groups fixed earlier (B9-B12).
-- Last full run (browser enabled) before the fixes in this section's tests were adjusted: see `SECURITY_REPORT.md` and the report in chat for the final number.
+## Verified (actual results)
+- Full suite with real-browser tests: **1234 passed, 6 skipped, 0 failed** (`TEST_EXECUTION_REPORT.md`; log `logs/full_run_pass4b.txt`).
+- Security: an authentication gate on every URL (fresh-profile browser tests); every dashboard project read is authorised in the backend
+  (`ScopedReads`, `StudioInsights`, `TaskManager`), with source-scan tests that stop regressions. Defects found and fixed in this campaign:
+  S1 (task Board leak), S2 (audit trail), S3, S4, S5 (production-area, budget/workflow, agent history and memory-queue reads), B14 (tab reset).
+- Browser journeys with database checks: Projects, Tasks and Kanban (4 sizes), Approvals, Workflow, Budget, Memory, Scheduler/Director,
+  Production (deliverable reviewed by a separate human, release plan), Agents, Security and Access; read-only roles clicked everywhere.
+- Reliability: concurrency (tasks, memory, budget, workflow), kill-mid-transaction recovery, interrupted restore, backup/restore, migrations,
+  provider failure handling.
 
-## Remaining vulnerabilities and limitations
-1. Service API anonymous mode (`principal=None` reads legacy `open` projects) still exists by documented design; the dashboard no longer reaches it.
-   Legacy open projects in existing databases remain readable by direct service callers until moved to members-only.
-2. The exposure audit scanned tasks, memory, approvals, budget notes, milestones and project names/descriptions. Deliverables, Unity records,
-   release plans, quality reports and audit-event details were not scanned for cross-project leakage.
-3. Trusted internal components (scheduler, policy, reports) still read across projects by design.
-4. No TLS or remote hardening (localhost only); sessions are per Streamlit session with an 8h TTL.
-5. Not driven end to end in the browser: Scheduler/Director, Production/Unity writes, Memory writes, budget set/reserve with a valid approval,
-   workflow stage outcomes. Database restore not tested. Provider activations, scheduler/director and audit-chain appends not tested concurrently.
-6. One pre-existing flaky browser test (`test_project_isolation_in_the_browser`) failed once under load in an earlier full run and passed alone.
+## Not verified / known limitations
+1. **Real Unity editor and live AI providers were not run** (tests skipped by design: no editor, no keys). Only mocks and disposable folders.
+2. Browser journeys still missing: workflow stage outcomes, memory verify/supersede/conflicts, budget reserve/release/limits with approvals,
+   quality-gate evaluation, scheduler "run next task" and the autonomous tick, task cancel/edit/dependencies through clicks, backup/restore UI.
+3. Agents are definitions run by a deterministic provider within the governed, bounded, human-gated framework that exists; there is no
+   further autonomous AI execution. Git commit/push is not a product feature.
+4. The service API keeps its anonymous mode for legacy open projects, by design (an explicit, audited migration path exists).
+5. No TLS or remote hardening (localhost only). Sessions are per browser session: a refresh needs a new sign-in.
+6. Coverage percentage is not measured (no coverage tool installed; installs are not permitted).
+7. Responsive layout is verified for the Task board and for horizontal overflow on every page at 1920/1366/768/390; no per-page visual design review.
+
+## Remaining work that genuinely needs external access
+A real Unity 2022.3 editor run; provider API keys for live tests (paid); a decision on moving any legacy open project to members-only.

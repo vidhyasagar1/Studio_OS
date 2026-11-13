@@ -1,6 +1,6 @@
 import streamlit as st
 
-from ..components.ui import page_header, select_obj, badge, need_actor, project_picker, run_action, table
+from ..components.ui import reads, page_header, select_obj, badge, need_actor, project_picker, run_action, table
 from . import _run_outcomes
 
 
@@ -24,12 +24,12 @@ def render(o) -> None:
     table([{"id": d.id, "version": d.version, "stages": len(d.stages), "name": d.name} for d in o.workflow_registry.list()])
     with st.expander("Workflow definitions: versions and administration"):
         _run_outcomes.definitions(o, actor or need_actor(o))
-    runs = o.workflows.list_runs(project.id)
+    runs = reads(o).workflow_runs(project.id)
     if not runs:
         st.info("No workflow runs for this project.")
         return
     run = select_obj("Run", runs, key="wf_run", format_func=lambda r: f"#{r.id} {r.workflow_id} [{r.status.value}]")
-    prog = o.workflows.progress(run.id)
+    prog = reads(o).workflow_progress(run.id)
     badge(prog["status"])
     st.caption(f"Mode: {prog['mode']}")
     st.progress(prog["percent"] / 100, text=f"{prog['completed']}/{prog['total']} stages completed")
@@ -74,4 +74,4 @@ def render(o) -> None:
     _run_outcomes.outcomes(o, run, prog, actor)
     st.subheader("Execution history")
     table([{"at": e.at, "event": e.event, "stage": e.stage_id, "actor": e.actor, "details": str(e.details)}
-           for e in reversed(o.workflows.events_for(run.id))])
+           for e in reversed(reads(o).workflow_events(run.id))])

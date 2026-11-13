@@ -1,7 +1,7 @@
 import streamlit as st
 
 from ...core.models import ActionCategory, TaskPriority, TaskStatus
-from ..components.ui import (page_header, select_obj, badge, current_principal, demo_notice, lines, md_escape, need_actor, plain, project_picker,
+from ..components.ui import (reads, page_header, select_obj, badge, current_principal, demo_notice, lines, md_escape, need_actor, plain, project_picker,
                              run_action, table, visible_projects)
 
 
@@ -130,11 +130,11 @@ def render(o) -> None:
     cc[1].markdown("**Deliverables**\n" + ("\n".join(f"- {md_escape(x)}" for x in t.deliverables) or "_none_"))
     deps = o.tasks.deps.direct(t.id)
     st.caption(f"Depends on: {deps or 'nothing'}   |   Unmet: {o.tasks.deps.unmet(t.id) or 'none'}")
-    life = o.executions.lifecycle(t.id)
+    life = reads(o).task_lifecycle(t.id)
     st.markdown("**Lifecycle:** " + "  ->  ".join(f"{'✅' if v else '⬜'} {k.replace('_', ' ')}" for k, v in life.items()))
     with st.expander("History"):
         table([h.model_dump() for h in o.tasks.history(t.id, current_principal(o))])
-    execs = o.executions.list_for_task(t.id)
+    execs = reads(o).task_executions(t.id)
     with st.expander(f"Executions ({len(execs)})"):
         table([{"id": e.id, "provider": e.provider, "status": e.status.value, "ai_executed": e.ai_executed,
                 "verified": e.verified, "attested_by": e.attested_by, "verified_by": e.verified_by,

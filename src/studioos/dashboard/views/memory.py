@@ -8,7 +8,7 @@ import streamlit as st
 from ...core.exceptions import StudioOSError
 from ...core.models import MemoryScope
 from ...memory.memory_manager import CATEGORIES
-from ..components.ui import (page_header, select_obj, badge, current_principal, md_escape, need_actor, plain, run_action, table,
+from ..components.ui import (reads, page_header, select_obj, badge, current_principal, md_escape, need_actor, plain, run_action, table,
                              visible_projects)
 
 STATUSES = ["unverified", "agent_generated", "human_reviewed", "human_verified", "superseded"]
@@ -65,7 +65,7 @@ def _browse(o, scope, project_id, agent_id, principal):
     table([{"id": e.id, "category": e.category, "key": e.key, "title": e.title, "version": e.version,
             "status": e.verification_status.value, "updated": e.updated_at} for e in entries],
           "No memory entries match.")
-    due = o.memory.due_for_review(project_id=project_id) if scope != "agent" else []
+    due = reads(o).memory_due_for_review(project_id) if scope != "agent" else []
     if due:
         st.warning(f"{len(due)} entr{'y is' if len(due) == 1 else 'ies are'} due for review: "
                    + md_escape(", ".join(f"#{e.id}" for e in due[:20])))

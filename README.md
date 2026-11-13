@@ -27,8 +27,8 @@ scripts\run_tests.bat        :: automated tests (about 12 minutes)
 Git Bash: `scripts/run_dashboard.sh`. CLI commands: `init health backup status agents workflows report operators
 operator-add seed-demo unity-check backup backup-list backup-verify restore backup-prune dashboard-start dashboard-stop dashboard-status` (`python -m studioos.studio.main <command>`). Installation and every script: `docs/INSTALLATION.md`.
 
-You must sign in to change anything that is governed (approvals, reviews, budgets, memory trust, expenditure, gates).
-A name typed into a form carries no authority. Configuration: copy `.env.example` to `.env` (gitignored); it lists every
+You must sign in to see **anything**: until then the dashboard shows only the sign-in form, on every URL. Governed changes
+(approvals, reviews, budgets, memory trust, expenditure, gates) also need the matching role. A name typed into a form carries no authority. Configuration: copy `.env.example` to `.env` (gitignored); it lists every
 supported `STUDIOOS_*` variable. No API key is needed unless you choose to enable an AI provider.
 
 ## Documentation
@@ -40,6 +40,7 @@ supported `STUDIOOS_*` variable. No API key is needed unless you choose to enabl
 `docs/GOVERNANCE.md` · `docs/BUDGET_MANAGEMENT.md` · `docs/STUDIO_MEMORY.md` · `docs/DATABASE.md` · `docs/TESTING.md` ·
 `docs/NEXT_SESSION_HANDOVER.md` · `docs/IMPLEMENTATION_REPORT_PROMPT_1.md` · `docs/ROADMAP.md` · `docs/DECISIONS.md` ·
 `docs/CHANGELOG.md` · `CLAUDE.md`
+- `docs/DEVELOPER_GUIDE.md` - setup, architecture, the read-authorisation rule, tests · `docs/TROUBLESHOOTING.md` - symptoms and fixes
 - `docs/SECURITY_MODEL.md` - what the code enforces and what it does not (Phase 9); `docs/PROJECT_PERMISSION_MATRIX.md` - roles and policy actions
 - `docs/OPERATIONAL_RUNBOOK.md` - start, health, backups, upgrades, operator administration, incidents, Unity validation
 - `docs/PHASE_9_INITIAL_AUDIT.md`, `docs/PHASE_9_IMPLEMENTATION_REPORT.md` - Phase 9 audit and results

@@ -6,8 +6,8 @@
    Passphrases need 12+ characters; names cannot contain words like agent, system, bot, claude, assistant, admin.
 2. Add colleagues (needs an owner sign-in): `operator-add "Alice Approver" --role approver` (roles: owner, approver,
    operator, viewer - see the table in `docs/SECURITY.md`). `operators` lists them.
-3. `scripts\run_dashboard.bat`, then sign in from the sidebar. Without signing in the dashboard is **read-only**; a
-   `viewer` is read-only too. The name you type anywhere else carries no authority.
+3. `scripts\run_dashboard.bat`, then sign in from the sidebar. Until you sign in the dashboard shows **nothing** except the sign-in
+   form (on every URL); a `viewer` can see what their projects contain but change nothing. You see only projects you are a member of. The name you type anywhere else carries no authority.
 
 ## Pages (fourteen, in this order; details in `docs/DASHBOARD.md`)
 - **Studio Overview** - studio name, active projects, project health with reasons, task totals, pending approvals, budget

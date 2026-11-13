@@ -1,7 +1,7 @@
 import streamlit as st
 
 from ...core.models import ALLOWED_CURRENCIES, BudgetCategory
-from ..components.ui import page_header, need_actor, project_picker, run_action, table
+from ..components.ui import reads, page_header, need_actor, project_picker, run_action, table
 from . import _budget_controls
 
 
@@ -13,7 +13,7 @@ def render(o) -> None:
     project = project_picker(o, "bg_proj")
     if project is None:
         return
-    s = o.budget.summary(project.id)
+    s = reads(o).budget_summary(project.id)
     c = st.columns(6)
     cur = s.currency or o.settings.default_currency
     c[0].metric("Approved", "not set" if s.approved is None else f"{s.approved:,.2f} {cur}")
@@ -75,11 +75,11 @@ def render(o) -> None:
     st.subheader("Ledger (append-only)")
     table([{"id": e.id, "kind": e.kind.value, "category": e.category.value, "amount": e.amount,
             "currency": e.currency, "reference": e.reference, "approval": e.approval_id,
-            "recorded_by": e.recorded_by, "description": e.description} for e in o.budget.entries(project.id)],
+            "recorded_by": e.recorded_by, "description": e.description} for e in reads(o).budget_entries(project.id)],
           "No budget entries yet.")
     st.subheader("Approved-budget history")
-    table(o.budget.allocations(project.id), "No allocations yet.")
+    table(reads(o).budget_allocations(project.id), "No allocations yet.")
     st.subheader("Rejected expenditure attempts")
-    table(o.budget.rejections(project.id), "None recorded.")
+    table(reads(o).budget_rejections(project.id), "None recorded.")
     st.subheader("Usage records (non-financial)")
-    table(o.budget.usage_records(project.id), "None recorded.")
+    table(reads(o).budget_usage_records(project.id), "None recorded.")

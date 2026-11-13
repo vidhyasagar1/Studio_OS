@@ -93,8 +93,9 @@ def page_header(title: str) -> None:
     """Consistent page title with a one-line purpose, so every page explains itself."""
     st.header(title)
     flash = st.session_state.pop("_flash", None)
-    if flash and time.monotonic() - flash[1] < 5:                # the rerun that follows a successful action is immediate
-        st.success(md_escape(flash[0], 200))
+    slot = st.empty()                    # ALWAYS present: a message appearing/disappearing here must not shift the elements below it,
+    if flash and time.monotonic() - flash[1] < 5:                # or Streamlit resets the selected tab to the first one (B14)
+        slot.success(md_escape(flash[0], 200))                   # the rerun that follows a successful action is immediate
     if title in PAGE_HELP:
         st.caption(PAGE_HELP[title])
 
@@ -107,6 +108,11 @@ def plain(text: object, empty: str = "(none)") -> None:
 
 def note(text: str) -> None:
     st.caption(md_escape(text, 600))
+
+
+def reads(o):
+    """Principal-bound reads of project data (project visibility enforced in the backend, see studio/scoped_reads.py)."""
+    return o.reads(current_principal(o))
 
 
 def current_principal(o) -> Optional[Principal]:

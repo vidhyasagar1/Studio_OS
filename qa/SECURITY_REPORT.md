@@ -69,3 +69,16 @@ operator opened the dashboard while it was exposed (it listens on localhost only
   Skips: 3 opt-in live-provider tests, 1 real-Unity test, 2 symlink-privilege tests (`test_filesystem.py:110`, `test_verification_unity.py:326`).
 - Still unverified: file paths/metadata in other modules, workflow/agent records beyond the planted markers, a browser-driven check of
   Production-page reads, and every remaining module in the mission list.
+
+## Pass 4 addendum 2: remaining read paths (S4, S5)
+- **S4:** budget, workflow, scheduler-decision, execution, milestone, membership and project-health reads (and the Security page's membership
+  history) are routed through `ScopedReads`; run and task ids resolve to their project before anything is read. `budget.rejections` and
+  `workflows.list_runs` without a project id would list every project, so the scoped versions require one.
+- **S5:** the Agents "Execution history" ran raw SQL (every project's executions were visible to any signed-in user); Memory "due for review"
+  with studio scope returned entries of every project. Both fixed and tested.
+- Evidence: `tests/security/test_scoped_reads.py` (19 cases: member, every project role, removed member, non-member, signed-out) plus source-scan
+  tests that fail if a dashboard view makes a raw project read or runs SQL itself; the exposure audit is now 49 cases incl. deliverable and
+  checkpoint markers.
+- **Still open or by design:** the service API anonymous mode for legacy open projects (an explicit migration path exists); trusted internal
+  components read across projects; studio admins see studio-wide security events by design; no TLS (localhost only); the Streamlit WebSocket
+  transport was not attacked independently; scripts that call services directly are outside the dashboard guarantee.

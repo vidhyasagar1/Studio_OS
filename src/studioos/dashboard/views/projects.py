@@ -3,7 +3,7 @@ import streamlit as st
 from ...core.exceptions import StudioOSError
 from ...studio.projects import MODES, STAGES
 from ...governance.project_access import ROLES
-from ..components.ui import (page_header, select_obj, badge, current_principal, demo_banner, md_escape, need_actor, operator_or_none, plain,
+from ..components.ui import (reads, page_header, select_obj, badge, current_principal, demo_banner, md_escape, need_actor, operator_or_none, plain,
                              run_action, table, visible_projects)
 
 
@@ -16,7 +16,7 @@ def render(o) -> None:
         rows.append({"id": p.id, "name": p.name, "status": p.status, "genre": p.genre, "platform": p.platform,
                      "engine": p.engine, "stage": p.production_stage, "mode": p.execution_mode, "demo": p.is_demo,
                      "tasks": sum(counts.values()), "completed": counts["completed"],
-                     "health": o.insights.project_health(p.id)["health"],
+                     "health": reads(o).project_health(p.id)["health"],
                      "approved budget": p.approved_budget, "created": p.created_at})
     table(rows, "No projects yet.")
 
@@ -52,10 +52,10 @@ def render(o) -> None:
     st.write(f"**Genre:** {md_escape(p.genre or '-')} · **Platform:** {md_escape(p.platform)} · "
              f"**Engine:** {md_escape(p.engine)} · **Stage:** {md_escape(p.production_stage)} · "
              f"**Execution mode:** {md_escape(p.execution_mode)}")
-    h = o.insights.project_health(p.id)
+    h = reads(o).project_health(p.id)
     st.write(f"**Health:** {h['health']} " + ("- " + md_escape("; ".join(h["reasons"]), 400) if h["reasons"] else ""))
     st.subheader("Milestones")
-    table([m.model_dump() for m in o.projects.milestones(p.id)], "No milestones yet.")
+    table([m.model_dump() for m in reads(o).milestones(p.id)], "No milestones yet.")
     st.subheader("Team (agents with open tasks in this project)")
     table(o.insights.project_agents(p.id, current_principal(o)), "No agents are assigned to open tasks.")
     st.subheader("Access control")
@@ -65,7 +65,7 @@ def render(o) -> None:
     else:
         st.caption("Members-only: explicit membership is required. Studio administration is separate from membership.")
     table([{"operator": m.operator, "role": m.role, "added by": m.added_by, "since": m.added_at}
-           for m in o.access.members(p.id)], "No members.")
+           for m in reads(o).members(p.id)], "No members.")
     actor = operator_or_none(o)
     if actor:
         with st.expander("Manage access (project admin/owner or studio owner)"):
@@ -86,7 +86,7 @@ def render(o) -> None:
             if c[3].button(f"Switch to {other}", key="ac_mode"):
                 if run_action(lambda: o.access.set_access_mode(p.id, other, actor), "Access mode changed (audited)"):
                     st.rerun()
-            table(o.access.history(p.id), "No membership history.")
+            table(reads(o).membership_history(p.id), "No membership history.")
     if actor:
         with st.expander("Edit project profile"):
             g = st.text_input("Genre", value=p.genre, key="pe_genre")

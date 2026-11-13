@@ -9,7 +9,7 @@ import streamlit as st
 
 from ...core.exceptions import StudioOSError
 from ...core.identity import ROLES, Permission
-from ..components.ui import page_header, badge, current_principal, md_escape, plain, run_action, table
+from ..components.ui import reads, page_header, badge, current_principal, md_escape, plain, run_action, table
 
 
 def render(o) -> None:
@@ -42,7 +42,7 @@ def _project_access(o, principal, admin: bool) -> None:
     chosen = st.selectbox("Membership history of", [r["project_id"] for r in rows], key="sa_hist",
                           format_func=lambda i: md_escape(next(r["name"] for r in rows if r["project_id"] == i), 60))
     table([{"at": h["at"], "operator": md_escape(h["operator"], 60), "change": h["action"], "from": h["role_from"] or "",
-            "to": h["role_to"] or "", "by": md_escape(h["actor"], 60)} for h in o.access.history(chosen)][-100:],
+            "to": h["role_to"] or "", "by": md_escape(h["actor"], 60)} for h in reads(o).membership_history(chosen)][-100:],
           "No membership changes recorded.")
 
 

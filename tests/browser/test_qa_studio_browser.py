@@ -16,7 +16,8 @@ from tests.browser.cdp import Browser, find_browser
 from tests.conftest import PASSPHRASE, make_people
 
 REPO = Path(__file__).resolve().parents[2]
-APP_PORT, CDP_PORT = 8611, 9344
+APP_PORT = int(os.environ.get("STUDIOOS_TEST_APP_PORT", "8611"))      # overridable when a stale test process still holds a port
+CDP_PORT = int(os.environ.get("STUDIOOS_TEST_CDP_PORT", "9344"))
 EVIDENCE = REPO / "qa" / "evidence"
 SIZES = {"desktop": (1920, 1080), "laptop": (1366, 768), "tablet": (768, 1024), "mobile": (390, 844)}
 PAGES = {"Studio Overview": "Studio Overview", "Projects": "Projects", "AI Workforce": "Agent Workforce",

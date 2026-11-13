@@ -6,16 +6,16 @@ from __future__ import annotations
 import streamlit as st
 
 from ...core.models import BudgetCategory
-from ..components.ui import select_obj, md_escape, run_action, table
+from ..components.ui import reads, select_obj, md_escape, run_action, table
 
 
 def render(o, project, actor, currency: str) -> None:
     st.subheader("Category limits, reservations and per-category position")
-    rep = o.budget.report(project.id)
+    rep = reads(o).budget_report(project.id)
     table([{"category": c, "limit": v["limit"] if v["limit"] is not None else "(none)", "planned": v["planned"],
             "reserved": v["reserved"], "actual": v["actual"]} for c, v in rep["categories"].items()],
           "No category has a limit, plan, reservation or spend yet.")
-    reservations = o.budget.reservations(project.id)
+    reservations = reads(o).budget_reservations(project.id)
     table([{"id": r.id, "category": r.category.value, "amount": r.amount, "currency": r.currency, "status": r.status,
             "reference": r.reference, "approval": r.approval_id, "by": r.reserved_by} for r in reservations],
           "No reservations yet. A reservation is an approved commitment that holds funds.")

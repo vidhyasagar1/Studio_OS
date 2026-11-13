@@ -5,7 +5,7 @@ import streamlit as st
 
 from ...core.exceptions import StudioOSError
 from ...core.models import TaskStatus
-from ..components.ui import md_escape, run_action, table
+from ..components.ui import reads, md_escape, run_action, table
 
 
 def outcomes(o, run, prog, actor) -> None:
@@ -14,14 +14,14 @@ def outcomes(o, run, prog, actor) -> None:
         wf = o.workflow_registry.get(run.workflow_id)
     except StudioOSError:
         wf = None
-    recorded = {x["stage_id"] for x in o.workflows.outcomes(run.id)}
+    recorded = {x["stage_id"] for x in reads(o).workflow_outcomes(run.id)}
     options = []
     if wf is not None and wf.version == run.workflow_version:
         for s in prog["stages"]:
             base = s["stage"].split("#")[0]
             if s["status"] == "completed" and s["stage"] not in recorded and wf.stage(base).outcomes:
                 options.append((s["stage"], sorted(wf.stage(base).outcomes)))
-    done = o.workflows.outcomes(run.id)
+    done = reads(o).workflow_outcomes(run.id)
     table([{"stage": x["stage_id"], "outcome": x["outcome"], "action": x["action"], "by": x["recorded_by"], "note": x["note"],
             "effect": str({k: v for k, v in x["details"].items()})} for x in done], "No outcomes recorded for this run.")
     if actor and options:
@@ -35,7 +35,7 @@ def outcomes(o, run, prog, actor) -> None:
                 st.rerun()
     elif options:
         st.caption("Sign in as an operator with review rights to record outcomes.")
-    cps = o.workflows.checkpoints(run.id)
+    cps = reads(o).workflow_checkpoints(run.id)
     table([{"at": c["at"], "by": c["actor"], "label": c["label"], "status": c["status"], "completed": f"{c['completed']}/{c['total']}"}
            for c in reversed(cps)], "No checkpoints yet.")
     if actor:

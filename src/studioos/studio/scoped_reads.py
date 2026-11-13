@@ -89,3 +89,110 @@ class ScopedReads:
             raise PermissionDenied(f"task {task_id} is not visible")
         self._view(row[0])
         return self.o.recovery.inspect_failed_task(task_id)
+
+    # ----------------------------------------------------------------- helpers
+    def _view_run(self, run_id: int) -> int:
+        return self._view(self.o.workflows.get_run(run_id).project_id)
+
+    def _view_task(self, task_id: int) -> int:
+        row = self.o.conn.execute("SELECT project_id FROM tasks WHERE id=?", (task_id,)).fetchone()
+        if row is None:
+            raise PermissionDenied(f"task {task_id} is not visible")
+        return self._view(row[0])
+
+    # ------------------------------------------------------------------ budget
+    def budget_summary(self, project_id: int):
+        return self.o.budget.summary(self._view(project_id))
+
+    def budget_report(self, project_id: int) -> dict:
+        return self.o.budget.report(self._view(project_id))
+
+    def budget_reservations(self, project_id: int, status: Optional[str] = None) -> list:
+        return self.o.budget.reservations(self._view(project_id), status)
+
+    def budget_entries(self, project_id: int) -> list:
+        return self.o.budget.entries(self._view(project_id))
+
+    def budget_allocations(self, project_id: int) -> list:
+        return self.o.budget.allocations(self._view(project_id))
+
+    def budget_rejections(self, project_id: int) -> list:               # project id is REQUIRED: None would list every project
+        return self.o.budget.rejections(self._view(project_id))
+
+    def budget_usage_records(self, project_id: int) -> list:
+        return self.o.budget.usage_records(self._view(project_id))
+
+    def finance(self, project_id: int) -> dict:
+        return self.o.insights.finance(self._view(project_id))
+
+    # --------------------------------------------------------------- workflows
+    def workflow_runs(self, project_id: int) -> list:                    # project id is REQUIRED: None would list every project
+        return self.o.workflows.list_runs(self._view(project_id))
+
+    def workflow_progress(self, run_id: int) -> dict:
+        self._view_run(run_id)
+        return self.o.workflows.progress(run_id)
+
+    def workflow_outcomes(self, run_id: int) -> list:
+        self._view_run(run_id)
+        return self.o.workflows.outcomes(run_id)
+
+    def workflow_checkpoints(self, run_id: int) -> list:
+        self._view_run(run_id)
+        return self.o.workflows.checkpoints(run_id)
+
+    def workflow_events(self, run_id: int) -> list:
+        self._view_run(run_id)
+        return self.o.workflows.events_for(run_id)
+
+    # ------------------------------------------------- scheduler, executions, director
+    def scheduler_decisions(self, project_id: int, limit: int = 100) -> list:
+        return self.o.scheduler.decisions(project_id=self._view(project_id), limit=limit)
+
+    def task_executions(self, task_id: int) -> list:
+        self._view_task(task_id)
+        return self.o.executions.list_for_task(task_id)
+
+    def task_lifecycle(self, task_id: int) -> dict:
+        self._view_task(task_id)
+        return self.o.executions.lifecycle(task_id)
+
+    def director_report(self, project_id: int) -> dict:
+        return self.o.director.studio_report(self._view(project_id))
+
+    # ---------------------------------------------------------- project records
+    def milestones(self, project_id: int) -> list:
+        return self.o.projects.milestones(self._view(project_id))
+
+    def members(self, project_id: int) -> list:
+        return self.o.access.members(self._view(project_id))
+
+    def membership_history(self, project_id: int) -> list:
+        return self.o.access.history(self._view(project_id))
+
+    def project_health(self, project_id: int) -> dict:
+        return self.o.insights.project_health(self._view(project_id))
+
+    # ------------------------------------------- agent history and memory review queue
+    def agent_executions(self, agent_id: str, limit: int = 25) -> list[dict]:
+        """An agent's execution history, limited to tasks of projects the caller may view (the agent itself is studio-wide)."""
+        vis = sorted(self.o.insights.visible_project_ids(self.principal))
+        if not vis:
+            return []
+        marks = ",".join("?" for _ in vis)
+        rows = self.o.conn.execute(
+            f"SELECT e.id,e.task_id,e.provider,e.status,e.ai_executed,e.verified,e.created_at FROM executions e "
+            f"JOIN tasks t ON t.id=e.task_id WHERE e.agent_id=? AND t.project_id IN ({marks}) ORDER BY e.id DESC LIMIT ?",
+            (agent_id, *vis, max(1, min(limit, 500)))).fetchall()
+        return [dict(r) for r in rows]
+
+    def memory_due_for_review(self, project_id: Optional[int] = None) -> list:
+        """Entries due for review that the caller may see: studio-wide entries and entries of visible projects only
+        (with project_id None the raw query returns every project's entries)."""
+        if self.principal is None:
+            return []
+        vis = self.o.insights.visible_project_ids(self.principal)
+        if project_id is not None:
+            self._view(project_id)
+        return [e for e in self.o.memory.due_for_review(project_id=project_id)
+                if e.scope.value == "studio" or (e.scope.value == "project" and e.project_id in vis)]

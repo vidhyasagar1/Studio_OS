@@ -11,7 +11,12 @@ set STUDIOOS_BROWSER_TESTS=1 && scripts\run_tests.bat tests\browser      :: real
 Direct: `set PYTHONPATH=src;.` then `.venv\Scripts\python.exe -m pytest -p no:cacheprovider -q` (`PYTHONDONTWRITEBYTECODE=1` avoids `.pyc` files).
 Never import `studioos.dashboard.app` in a script: it initializes `data/studioos.db`.
 
-## Result of the final campaign
+## Latest campaign (QA pass 4)
+`set STUDIOOS_BROWSER_TESTS=1` then `pytest -v -rs`: **1234 passed, 6 skipped, 0 failed** (about 30 minutes). The six skips: 3 live-provider
+tests (paid/opt-in), 1 real-Unity test (opt-in), 2 symlink tests (not permitted on this machine). Real-browser tests use a fresh profile per test;
+set `STUDIOOS_TEST_APP_PORT` / `STUDIOOS_TEST_CDP_PORT` if a stale process holds a port. Details: `qa/TEST_EXECUTION_REPORT.md`.
+
+## Result of the earlier final campaign (historical)
 Collected: **1,054 tests** (`tests/unit` 325, `tests/security` 530, `tests/integration` 170, `tests/acceptance` 13, `tests/browser` 9,
 `tests/live` 7). The default run after the last source change of WP12: **1,039 passed, 15 skipped, 0 failed**. The 15 skips are exactly:
 9 opt-in browser tests, 2 symlink tests (symlink creation is not permitted on this machine; an NTFS-junction escape test runs instead),

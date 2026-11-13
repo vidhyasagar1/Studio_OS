@@ -1,7 +1,7 @@
 """Reports and Settings: persisted-data reports, release readiness, provider status and system configuration."""
 import streamlit as st
 
-from ..components.ui import page_header, current_principal, md_escape, project_picker, table
+from ..components.ui import reads, page_header, current_principal, md_escape, project_picker, table
 from . import quality, settings
 
 
@@ -28,7 +28,7 @@ def _progress(o) -> None:
     project = project_picker(o, "rp_proj")
     if project is None:
         return
-    rep = o.director.studio_report(project.id)
+    rep = reads(o).director_report(project.id)
     st.subheader("Tasks by status")
     table([{"status": k, "count": v} for k, v in rep["tasks_by_status"].items()], "No tasks.")
     st.subheader("Workflow runs")
@@ -53,7 +53,7 @@ def _budget(o) -> None:
     project = project_picker(o, "rp_budget")
     if project is None:
         return
-    f = o.insights.finance(project.id)
+    f = reads(o).finance(project.id)
     c = st.columns(5)
     c[0].metric("Approved", f["approved"])
     c[1].metric("Planned (proposed)", f["planned"])

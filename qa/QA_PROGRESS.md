@@ -41,3 +41,10 @@ Status: fixes implemented and verified, NOT committed (awaiting founder review o
 ## Pass 4 (autonomous completion mission) - phase 1: remaining security audit
 Done: audit-event filtering (S2), backend-enforced production-area reads (S3), 12 new tests, full suite 1211 passed / 6 skipped / 0 failed.
 Next: browser coverage for Scheduler, Production writes, Memory, Budget, Workflow; remaining audit data types; docs; release scripts.
+
+## Pass 4 summary (phases A-F)
+- A: 10 new real-browser journeys (Memory, Budget, Workflow, Scheduler/Director, Production): all pass; found B14.
+- B: S4 and S5 found and fixed (backend-enforced reads for budget, workflows, scheduler, executions, project records, agent history, memory queue).
+- D: crash-recovery tests added; existing backup/restore, migration, provider-failure and concurrency coverage re-verified in the full run.
+- E: DEVELOPER_GUIDE.md and TROUBLESHOOTING.md added; README and USER_GUIDE corrected (the signed-out dashboard shows nothing).
+- F: full suite 1234 passed / 6 skipped / 0 failed. See TEST_EXECUTION_REPORT.md and RELEASE_READINESS.md for the limits.

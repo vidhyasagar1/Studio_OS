@@ -14,6 +14,7 @@ MARKERS = {
     "pending task": "ZQTASKPENDING", "in-progress task": "ZQTASKINPROG", "assigned task": "ZQTASKASSIGNED", "draft task": "ZQTASKDRAFT",
     "memory": "ZQMEMORYTITLE", "memory body": "ZQMEMORYBODY",
     "approval": "ZQAPPROVALSUBJ", "budget note": "ZQPLANNEDDESC", "milestone": "ZQMILESTONE", "description": "ZQPROJDESC",
+    "deliverable": "ZQDELIVERABLE", "deliverable body": "ZQDELBODY", "checkpoint": "ZQCHECKPOINT",
 }
 
 SEED = f'''
@@ -35,6 +36,8 @@ o.budget.set_approved_budget(p.id, 777, appr)
 o.budget.add_planned(p.id, 5, BudgetCategory.TESTING, "ZQPLANNEDDESC", actor=op)
 o.projects.add_milestone(p.id, "ZQMILESTONE", op)
 run = o.workflows.initialize("GAME_PRODUCTION", p.id, op, "planning_only"); o.workflows.start(run.id, op)
+o.deliverables.create(p.id, "research_report", "ZQDELIVERABLE", op, content="ZQDELBODY")
+o.recovery.checkpoint(p.id, "ZQCHECKPOINT")
 other = o.projects.create_project("Other Members Project", "x", op)
 o.access.add_member(other.id, "Vera Viewer", "viewer", op)
 '''

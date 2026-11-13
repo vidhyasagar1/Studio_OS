@@ -1,7 +1,7 @@
 import streamlit as st
 
 from ...core.models import AgentStatus
-from ..components.ui import page_header, current_principal, select_obj, badge, demo_notice, md_escape, need_actor, plain, run_action, table
+from ..components.ui import reads, page_header, current_principal, select_obj, badge, demo_notice, md_escape, need_actor, plain, run_action, table
 from . import _messages
 
 
@@ -41,9 +41,7 @@ def render(o) -> None:
     st.markdown("**Permissions:** " + ", ".join(f"`{p}`" for p in sel.permissions))
     st.caption("Agents can never hold purchase, publish, delete, release, protected-branch or approval permissions.")
     with st.expander("Execution history"):
-        hist = o.conn.execute("SELECT id,task_id,provider,status,ai_executed,verified,created_at FROM executions "
-                              "WHERE agent_id=? ORDER BY id DESC LIMIT 25", (sel.id,)).fetchall()
-        table([dict(r) for r in hist], "This agent has never been executed.")
+        table(reads(o).agent_executions(sel.id), "No execution history in the projects you can view.")
     with st.expander("Messages (read-only)"):
         _messages.render(o, sel)
     with st.expander("Provider status"):
