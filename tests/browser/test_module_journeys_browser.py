@@ -16,10 +16,38 @@ def fill(browser, label, text, textarea=False):
 
 def pick(browser, label, text):
     """Choose an option in a Streamlit selectbox the way a user does: type to filter, click the option."""
-    if browser.js(f"[...document.querySelectorAll('[data-baseweb=\"select\"]')].some(s=>s.innerText.includes({text!r}))"):
-        return                                                    # already the selected option (the only deliverable)
-    browser.type_into(f'input[aria-label="{label}"]', text)
-    browser.wait_for(f"[...document.querySelectorAll('[role=\"option\"]')].some(o=>o.innerText.includes({text!r}))", what=f"option {text}")
+    already = (f"[...document.querySelectorAll('[data-baseweb=\"select\"]')].some(s=>s.innerText.includes({text!r})) || "
+               f"[...document.querySelectorAll('input')].some(i=>i.getAttribute('aria-label')=={label!r} && (i.value||'').includes({text!r}))")
+    if browser.js(already):
+        return                                                    # already the selected option (e.g. the only candidate)
+    option = f"[...document.querySelectorAll('[role=\"option\"]')].some(o=>o.innerText.includes({text!r}))"
+    sel = f'input[aria-label="{label}"]'
+    scroll = f"(()=>{{const i=document.querySelector({sel!r}); if(i) i.scrollIntoView({{block:'center'}}); return !!i}})()"
+    rect = (f"(()=>{{const i=document.querySelector({sel!r}); const r=i.getBoundingClientRect(); "
+            f"return [r.x+r.width/2, r.y+r.height/2]}})()")
+
+    def mouse_click():
+        browser.wait_for(f"!!document.querySelector({sel!r})", what=f"select {label}")
+        browser.js(scroll)
+        time.sleep(0.6)                                           # measure AFTER the scroll has settled, or the click misses
+        x, y = browser.js(rect)
+        for kind in ("mousePressed", "mouseReleased"):
+            browser.send("Input.dispatchMouseEvent", type=kind, x=x, y=y, button="left", clickCount=1)
+        time.sleep(0.8)
+
+    for attempt in range(3):
+        mouse_click()                                             # open the list like a user (all candidates are shown)
+        if not browser.js(option):
+            browser.type_into(f'input[aria-label="{label}"]', text)            # fall back to filtering by typing
+        try:
+            browser.wait_for(option, timeout=8, what=f"option {text}")
+            break
+        except TimeoutError:
+            if attempt == 2:
+                raise
+            browser.send("Input.dispatchKeyEvent", type="keyDown", key="Escape", code="Escape", windowsVirtualKeyCode=27)
+            browser.send("Input.dispatchKeyEvent", type="keyUp", key="Escape", code="Escape", windowsVirtualKeyCode=27)
+            time.sleep(0.6)
     browser.js(f"[...document.querySelectorAll('[role=\"option\"]')].find(o=>o.innerText.includes({text!r})).click()")
     time.sleep(1.5)
 

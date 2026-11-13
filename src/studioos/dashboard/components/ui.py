@@ -182,12 +182,24 @@ def visible_projects(o) -> list[Project]:
     return [p for p in projects if p.id in ids]
 
 
-def select_obj(label, options, key, format_func=str, **kw):
-    """selectbox over objects that keeps the selection by stable id.
+def select_id(label, ids, key, format_func=str, **kw):
+    """selectbox over ids that KEEPS the user's choice when the option labels change.
 
-    Passing objects straight to st.selectbox resets the choice to the first entry whenever the chosen object changes
-    (e.g. after a status change), because the old option no longer compares equal. Falls back to a plain selectbox for
-    options without an id."""
+    Streamlit derives a selectbox's identity from its formatted option labels. Labels such as "#5 [draft] Title" change when the
+    status changes, which made Streamlit treat it as a new widget and fall back to the first option (the user's task "jumped" to
+    another one on the next click). The chosen id is remembered separately and fed back as the default index each run."""
+    ids = list(ids)
+    memory = f"_sel_{key}"
+    stored = st.session_state.get(memory)
+    index = ids.index(stored) if stored in ids else 0
+    chosen = st.selectbox(label, ids, index=index, key=key, format_func=format_func, **kw)
+    st.session_state[memory] = chosen
+    return chosen
+
+
+def select_obj(label, options, key, format_func=str, **kw):
+    """selectbox over objects that keeps the selection by stable id (see select_id). Falls back to a plain selectbox for options
+    without a unique id."""
     options = list(options)
 
     def ident(x):
@@ -200,7 +212,7 @@ def select_obj(label, options, key, format_func=str, **kw):
     if any(i is None and x is not None for i, x in zip(ids, options)) or len(set(ids)) != len(ids):
         return st.selectbox(label, options, key=key, format_func=format_func, **kw)
     by = dict(zip(ids, options))
-    return by[st.selectbox(label, ids, key=key, format_func=lambda i: format_func(by[i]), **kw)]
+    return by[select_id(label, ids, key, lambda i: format_func(by[i]), **kw)]
 
 
 def project_picker(o, key: str, allow_all: bool = False) -> Optional[Project]:

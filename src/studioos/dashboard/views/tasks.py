@@ -1,7 +1,7 @@
 import streamlit as st
 
 from ...core.models import ActionCategory, TaskPriority, TaskStatus
-from ..components.ui import (reads, page_header, select_obj, badge, current_principal, demo_notice, lines, md_escape, need_actor, plain, project_picker,
+from ..components.ui import (reads, select_id, page_header, select_obj, badge, current_principal, demo_notice, lines, md_escape, need_actor, plain, project_picker,
                              run_action, table, visible_projects)
 
 
@@ -113,7 +113,7 @@ def render(o) -> None:
     # Options are ids, not Task objects: a changed Task (e.g. after Submit) is no longer equal to the old option, which made
     # Streamlit reset the selection to the first task and the action buttons seemed to vanish.
     by_id = {x.id: x for x in tasks}
-    sel_id = st.selectbox("Task", list(by_id), key="tk_sel", format_func=lambda i: f"#{i} [{by_id[i].status.value}] {by_id[i].title}")
+    sel_id = select_id("Task", sorted(by_id), key="tk_sel", format_func=lambda i: f"#{i} [{by_id[i].status.value}] {by_id[i].title}")
     t = o.tasks.get_task(sel_id, current_principal(o))
     st.markdown(f"**{md_escape(t.title)}** priority `{t.priority.value}`")
     badge(t.status.value)

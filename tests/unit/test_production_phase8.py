@@ -22,7 +22,8 @@ def draft(o, proj, type="game_design_document", title="GDD", content="x" * 300, 
 
 def approve(o, d):
     o.deliverables.submit(d.id, o.people.operator)
-    return o.deliverables.review(d.id, "approved", o.people.operator)
+    # a different human approves: the author or submitter may not approve their own deliverable while another eligible reviewer exists
+    return o.deliverables.review(d.id, "approved", o.people.approver)
 
 
 # ------------------------------------------------------------ profile and modes

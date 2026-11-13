@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.browser.cdp import Browser, find_browser
+from tests.browser.cdp import Browser, find_browser, kill_tree, track
 from tests.conftest import PASSPHRASE, make_people
 
 REPO = Path(__file__).resolve().parents[2]
@@ -54,9 +54,9 @@ def app():
             else:
                 os.environ[k] = v
     server_log = open(tmp / "server.log", "wb")                       # kept so a failing browser test can be diagnosed
-    srv = subprocess.Popen([sys.executable, "-m", "streamlit", "run", str(REPO / "src/studioos/dashboard/app.py"),
+    srv = track(subprocess.Popen([sys.executable, "-m", "streamlit", "run", str(REPO / "src/studioos/dashboard/app.py"),
                             "--server.port", str(APP_PORT)], cwd=str(REPO), env=env,
-                           stdout=server_log, stderr=subprocess.STDOUT)
+                           stdout=server_log, stderr=subprocess.STDOUT))
     for _ in range(60):
         try:
             urllib.request.urlopen(f"http://localhost:{APP_PORT}/_stcore/health", timeout=2)
@@ -64,11 +64,10 @@ def app():
         except OSError:
             time.sleep(1)
     else:
-        srv.terminate()
+        kill_tree(srv)
         pytest.fail("the dashboard did not start")
     yield f"http://localhost:{APP_PORT}"
-    srv.terminate()
-    srv.wait(timeout=20)
+    kill_tree(srv)
     server_log.close()
     text = (tmp / "server.log").read_text(encoding="utf-8", errors="replace")
     if "Traceback" in text:
@@ -85,6 +84,19 @@ def browser(tmp_path):
 def load(browser, app, page: str, expect: str) -> None:
     browser.goto(f"{app}/{page}")
     browser.wait_for(f"document.body && document.body.innerText.includes({expect!r})", what=f"'{expect}' on /{page}")
+
+
+def open_tab(browser, label: str, expect: str, what: str, attempts: int = 3) -> None:
+    """Open a tab and wait for its content. A click that lands before the tab has hydrated has no effect, so retry the click (a user
+    would click again); the content check itself is unchanged and still fails if the tab never shows it."""
+    for attempt in range(attempts):
+        browser.click_text('[role="tab"]', label, contains=True)
+        try:
+            browser.wait_for(f"document.body.innerText.includes({expect!r})", timeout=12 if attempt < attempts - 1 else 40, what=what)
+            return
+        except TimeoutError:
+            if attempt == attempts - 1:
+                raise
 
 
 def sign_in(browser, name: str, passphrase: str = PASSPHRASE) -> None:
@@ -255,15 +267,12 @@ def test_security_dashboard_role_restrictions_and_unauthorized_navigation(app, b
     browser.wait_for("document.body.innerText.includes('Signed in: Vera Viewer')")
     browser.click_text("a", "Security and Access")                       # sidebar navigation keeps the session
     browser.wait_for("document.body.innerText.includes('Project access')", what="the security page")
-    browser.click_text('[role="tab"]', "Security events", contains=True)                        # inactive tab panels are hidden: open each one
-    browser.wait_for("document.body.innerText.includes('manage_operators')", what="the viewer's permission notice")
-    browser.click_text('[role="tab"]', "Operators and sessions", contains=True)
-    browser.wait_for("document.body.innerText.includes('Operator administration needs')", what="the operator-admin notice")
+    open_tab(browser, "Security events", "manage_operators", "the viewer's permission notice")       # inactive tab panels are hidden: open each one
+    open_tab(browser, "Operators and sessions", "Operator administration needs", "the operator-admin notice")
     assert "Failed sign-ins" not in browser.text() and "Disable operator" not in browser.text()
     browser.click_text("a", "System Health")                              # health is readable by any verified human
     browser.wait_for("document.body.innerText.includes('health check')", what="system health for a viewer")
-    browser.click_text('[role="tab"]', "Migrations", contains=True)
-    browser.wait_for("document.body.innerText.includes('Schema version')", what="the migrations tab")
+    open_tab(browser, "Migrations", "Schema version", "the migrations tab")
     assert "20 / 20" in browser.text()
     browser.click_text("button", "Sign out")
     browser.wait_for("document.body.innerText.includes('Operator name')")
@@ -271,10 +280,8 @@ def test_security_dashboard_role_restrictions_and_unauthorized_navigation(app, b
     browser.wait_for("document.body.innerText.includes('Signed in: Vidhya')")
     browser.click_text("a", "Security and Access")
     browser.wait_for("document.body.innerText.includes('Project access')", what="the security page")
-    browser.click_text('[role="tab"]', "Security events", contains=True)
-    browser.wait_for("document.body.innerText.includes('Failed sign-ins')", what="security metrics for the owner")
+    open_tab(browser, "Security events", "Failed sign-ins", "security metrics for the owner")
     assert "Audit chain" in browser.text()
-    browser.click_text('[role="tab"]', "Operators and sessions", contains=True)
-    browser.wait_for("document.body.innerText.includes('Create operator')", what="operator administration for the owner")
+    open_tab(browser, "Operators and sessions", "Create operator", "operator administration for the owner")
     assert browser.js("document.querySelectorAll('[data-testid=\"stException\"]').length") == 0
     assert browser.dialogs == []

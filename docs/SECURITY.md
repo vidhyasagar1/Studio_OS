@@ -241,3 +241,25 @@ grants, controlled open -> members transition. Limits and residual risks: `SECUR
   each open project with a recommended membership list, and "Make members-only" needs confirmation and records an audit event.
 - Tests: `tests/security/test_anonymous_exposure.py`, `tests/security/test_insights_visibility.py`,
   `tests/integration/test_task_board_consistency.py`, `tests/browser/test_auth_and_board_browser.py`.
+
+## 6g. Project access policy: new, legacy and migration (pass 5)
+- **New projects are members-only.** Every production path that creates a project (`ProjectService.create_project`, demo data) makes it
+  members-only and the creator its owner; a test forbids any other code from calling the low-level `TaskManager.create_project`.
+- **Existing (legacy) `open` projects keep their policy** until an owner explicitly migrates them. Nothing migrates them silently: not a
+  restart, not re-running the migrations, not signing in, not creating other projects (regression tests re-open the database twice).
+- **Anonymous callers never read private data.** The dashboard shows only the sign-in form to a signed-out visitor; at the service layer
+  `principal=None` can read legacy `open` projects only (documented rule 10i), never a members-only project.
+- **Migration is explicit, owner-only, all-or-nothing, audited and reversible.** Security and Access lists each open project with a
+  recommended member list; "Make members-only" needs confirmation (a dry run changes nothing and writes no audit entry). Only a project
+  owner or the studio owner may do it; a viewer or approver is refused. The change adds the chosen members and switches the mode in one
+  transaction (a failure rolls back and is recorded). It deletes and rewrites no data. An owner can switch back with `set_access_mode`;
+  every mode change is an audited `project.access_mode_changed` event and the membership history is kept.
+- Tests: `tests/security/test_legacy_project_policy.py`.
+
+## 6h. Deliverable review: separation of duties (pass 5, found by a browser journey)
+The human who wrote the current version of a deliverable, or who submitted it for review, **cannot approve it** while another eligible
+reviewer exists (an active operator with `review_tasks` who, in a members-only project, holds a project role with the review capability).
+This is the same rule approvals already had (rule 10j). The refusal is audited (`deliverable.self_approval_denied`). Requesting a revision or
+rejecting your own work is allowed (it only makes the gate stricter). A one-person studio is not blocked: the approval is allowed and the
+audit entry carries `self_reviewed: true`. Before this fix the author could approve their own deliverable, which defeated the review gate.
+Tests: `tests/security/test_deliverable_separation_of_duties.py`; browser: `test_deliverable_review_flow_with_separate_reviewer`.

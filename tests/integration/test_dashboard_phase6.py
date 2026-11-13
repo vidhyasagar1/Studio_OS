@@ -32,7 +32,7 @@ for i, bad in enumerate(P):
     d = o.deliverables.create(proj.id, "game_design_document", "doc-%d %s" % (i, bad), o.agent_principal("game_designer"),
                               content=bad)
     if i % 2:
-        o.deliverables.submit(d.id, o.people.operator)
+        o.deliverables.submit(d.id, o.people.owner)        # not the operator: the submitter may not approve their own deliverable
 o.releases.create(proj.id, "1.0.0", o.people.owner)
 o.recovery.checkpoint(proj.id, "cp " + P[3])
 '''.replace("{payloads!r}", repr(PAYLOADS))

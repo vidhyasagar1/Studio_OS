@@ -11,7 +11,13 @@ set STUDIOOS_BROWSER_TESTS=1 && scripts\run_tests.bat tests\browser      :: real
 Direct: `set PYTHONPATH=src;.` then `.venv\Scripts\python.exe -m pytest -p no:cacheprovider -q` (`PYTHONDONTWRITEBYTECODE=1` avoids `.pyc` files).
 Never import `studioos.dashboard.app` in a script: it initializes `data/studioos.db`.
 
-## Latest campaign (QA pass 4)
+## Latest campaign (QA pass 5)
+`set STUDIOOS_BROWSER_TESTS=1` and `set STUDIOOS_REAL_UNITY_TESTS=1`, then `pytest -v -rs`: **1273 passed, 5 skipped, 0 failed** (about 40 minutes; the
+real-Unity validation and a real 5-minute session-expiry test are included). The five skips: 3 live-provider tests (paid/opt-in), 2 symlink tests (not
+permitted on this machine). Without `STUDIOOS_REAL_UNITY_TESTS=1` the real-Unity test is a sixth skip. Browser tests track and kill every process they
+start; a per-test watchdog (default 420 s, `STUDIOOS_TEST_DEADLINE`) stops a hung test. Details: `qa/TEST_EXECUTION_REPORT.md`.
+
+## Earlier campaign (QA pass 4)
 `set STUDIOOS_BROWSER_TESTS=1` then `pytest -v -rs`: **1234 passed, 6 skipped, 0 failed** (about 30 minutes). The six skips: 3 live-provider
 tests (paid/opt-in), 1 real-Unity test (opt-in), 2 symlink tests (not permitted on this machine). Real-browser tests use a fresh profile per test;
 set `STUDIOOS_TEST_APP_PORT` / `STUDIOOS_TEST_CDP_PORT` if a stale process holds a port. Details: `qa/TEST_EXECUTION_REPORT.md`.

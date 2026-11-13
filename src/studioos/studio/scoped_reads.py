@@ -196,3 +196,13 @@ class ScopedReads:
             self._view(project_id)
         return [e for e in self.o.memory.due_for_review(project_id=project_id)
                 if e.scope.value == "studio" or (e.scope.value == "project" and e.project_id in vis)]
+
+    # ------------------------------------------------- provider activation and membership transition (project-bound reads)
+    def provider_readiness(self, provider: str, project_id: int) -> dict:
+        return self.o.provider_activation.readiness(provider, self._view(project_id))
+
+    def active_activation(self, project_id: int, provider: str):
+        return self.o.provider_activation.active_activation(self._view(project_id), provider)
+
+    def transition_report(self, project_id: int) -> dict:
+        return self.o.access.transition_report(self._view(project_id))

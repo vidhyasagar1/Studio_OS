@@ -53,7 +53,7 @@ def _transition(o, principal, open_rows) -> None:
     with st.expander(f"Legacy open projects ({len(open_rows)}): move to members-only"):
         chosen = st.selectbox("Open project", [r["project_id"] for r in open_rows], key="sa_tr_proj",
                               format_func=lambda i: md_escape(next(r["name"] for r in open_rows if r["project_id"] == i), 60))
-        rep = o.access.transition_report(chosen)
+        rep = reads(o).transition_report(chosen)
         inv = rep["inventory"]
         st.caption(f"Inventory: {inv['tasks']} tasks ({inv['open_tasks']} open), {inv['memory_entries']} memory entries, "
                    f"{inv['workflow_runs']} workflow runs, {inv['audit_events']} audit events. All of it is preserved; only who may "

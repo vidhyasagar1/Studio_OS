@@ -11,7 +11,7 @@ from pydantic import BaseModel
 
 from ..core.database import transaction, utcnow_iso
 from ..core.exceptions import ConflictError, NotFoundError, PermissionDenied, ValidationFailed
-from ..core.identity import Permission, Principal, PrincipalType, actor_name
+from ..core.identity import ROLE_PERMISSIONS, Permission, Principal, PrincipalType, actor_name
 
 TYPES = ("research_report", "game_design_document", "technical_design_document", "character_specification",
          "worldbuilding_document", "asset_brief", "code_proposal", "qa_report", "build_report", "release_checklist",
@@ -165,8 +165,47 @@ class DeliverableService:
         if decision != "approved" and not note.strip():
             raise ValidationFailed("a note is required when requesting revision or rejecting")
         new = {"approved": "approved", "revision_requested": "revision", "rejected": "rejected"}[decision]
-        self._record(d, new, decision, p.id, note, p)
+        self_reviewed = decision == "approved" and self._check_separation_of_duties(d, p)
+        self._record(d, new, decision, p.id, note, p, self_reviewed=self_reviewed)
         return self.get(deliverable_id)
+
+    def _involved(self, d: Deliverable) -> set[str]:
+        """Who wrote the current version and who submitted it: the people who must not approve their own work."""
+        names = {r[0] for r in self.conn.execute(
+            "SELECT author FROM deliverable_versions WHERE deliverable_id=? AND version=?", (d.id, d.current_version))}
+        names |= {r[0] for r in self.conn.execute(
+            "SELECT reviewer FROM deliverable_reviews WHERE deliverable_id=? AND version=? AND decision='submitted'",
+            (d.id, d.current_version))}
+        return {n.strip().lower() for n in names if n}
+
+    def _eligible_other_reviewers(self, d: Deliverable, reviewer: Principal) -> list[str]:
+        """Other active humans who could review THIS project's deliverable: review_tasks permission and, in a members-only
+        project, a project role that carries the review capability."""
+        from ..governance.project_access import ROLE_CAPS
+        access = getattr(self.policy, "access", None)
+        out = []
+        for o in self.identity.list_operators():
+            if not o.active or o.name.lower() == reviewer.id.lower() or Permission.REVIEW_TASKS.value not in ROLE_PERMISSIONS[o.role]:
+                continue
+            if access is not None and access.access_mode(d.project_id) == "members":
+                role = access.role_of(d.project_id, o.name)
+                if role is None or "review" not in ROLE_CAPS[role]:
+                    continue
+            out.append(o.name)
+        return out
+
+    def _check_separation_of_duties(self, d: Deliverable, reviewer: Principal) -> bool:
+        """An author or submitter may not approve their own deliverable while another eligible reviewer exists (the same rule as for
+        approvals). A one-person studio is not blocked: the approval is allowed and recorded as self-reviewed. Returns True then."""
+        if reviewer.id.strip().lower() not in self._involved(d):
+            return False
+        if self._eligible_other_reviewers(d, reviewer):
+            if self.audit:
+                self.audit.log(reviewer, "deliverable.self_approval_denied", "deliverable", str(d.id), category="production",
+                               project_id=d.project_id, result="denied", details={"version": d.current_version})
+            raise PermissionDenied("separation of duties: the author or submitter of a deliverable cannot approve it while another "
+                                   "eligible reviewer exists")
+        return True
 
     def request_revision_of_approved(self, deliverable_id: int, principal, reason: str) -> Deliverable:
         """The only way to change approved content: a human re-opens it (the approved version stays on record)."""
@@ -180,7 +219,7 @@ class DeliverableService:
         self._record(d, "revision", "revision_requested", p.id, reason, p)
         return self.get(deliverable_id)
 
-    def _record(self, d: Deliverable, new_status: str, decision: str, reviewer: str, note: str, aud) -> None:
+    def _record(self, d: Deliverable, new_status: str, decision: str, reviewer: str, note: str, aud, self_reviewed: bool = False) -> None:
         with transaction(self.conn):
             self.conn.execute(
                 "UPDATE deliverables SET status=?, approved_version=CASE WHEN ?='approved' THEN current_version "
@@ -191,7 +230,8 @@ class DeliverableService:
                 (d.id, d.current_version, decision, reviewer, note, utcnow_iso()))
             if self.audit:
                 self.audit.log(aud, f"deliverable.{decision}", "deliverable", str(d.id), category="production",
-                               project_id=d.project_id, details={"version": d.current_version})
+                               project_id=d.project_id,
+                               details={"version": d.current_version, **({"self_reviewed": True} if self_reviewed else {})})
 
     def unaccepted_completed_tasks(self, project_id: int) -> list[dict]:
         """Task completion is not quality approval: completed tasks whose linked deliverables are not approved."""

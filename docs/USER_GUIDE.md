@@ -106,3 +106,7 @@ Every control below only collects input: the backend authorizes each action, and
   remove old ones - owner), log level, demo data.
 Role behaviour is tested for the studio owner/admin, a project-owner operator, a reviewer (approver), a viewer and a signed-out visitor
 on every page (`tests/integration/test_dashboard_wp10.py`).
+
+## Reviewing deliverables
+A deliverable is approved by a human other than the one who wrote or submitted it, as long as another eligible reviewer exists in the
+project (a studio with a single reviewer may approve its own work; that is recorded as self-reviewed). Approved content is frozen.

@@ -48,3 +48,14 @@ Next: browser coverage for Scheduler, Production writes, Memory, Budget, Workflo
 - D: crash-recovery tests added; existing backup/restore, migration, provider-failure and concurrency coverage re-verified in the full run.
 - E: DEVELOPER_GUIDE.md and TROUBLESHOOTING.md added; README and USER_GUIDE corrected (the signed-out dashboard shows nothing).
 - F: full suite 1234 passed / 6 skipped / 0 failed. See TEST_EXECUTION_REPORT.md and RELEASE_READINESS.md for the limits.
+
+## Pass 5 summary (autonomous completion, continued)
+- Infrastructure: stale debug-port holders inspected (only my own processes stopped); browser/server processes are tracked and killed as trees,
+  a per-test watchdog and session finalizer added, ports configurable; 4 tests prove it. Zero orphans after a full run.
+- Journeys added (real browser + database): task lifecycle, memory trust/edit/supersede, budget reservation with approvals, scheduler run, workflow
+  stage outcome with permission refusals, quality gate, Unity registration with path policy, backup, session revocation, real 5-minute expiry, server restart.
+- Security: S6 (remaining raw reads) and **S7 (author could approve own deliverable)** fixed; allowlist test for every service call a view makes;
+  legacy-project policy tests (11).
+- UX: B15 (selection jumped after a status change) fixed centrally in `select_id`/`select_obj`.
+- Unity: the opt-in real validation was run (Unity 2022.3.28f1 is installed): 17/17 steps. Earlier reports that implied no editor were wrong and are corrected.
+- Final: 1273 passed, 5 skipped, 0 failed (`TEST_EXECUTION_REPORT.md`). Decision and blockers: `RELEASE_READINESS.md`.

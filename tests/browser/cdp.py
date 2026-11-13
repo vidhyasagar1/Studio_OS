@@ -3,8 +3,11 @@ Synchronous API on top of a private asyncio loop. Used only by the opt-in browse
 from __future__ import annotations
 
 import asyncio
+import atexit
 import json
+import os
 import subprocess
+import threading
 import time
 import urllib.request
 from pathlib import Path
@@ -16,6 +19,65 @@ CHROME_CANDIDATES = [Path("C:/Program Files/Google/Chrome/Application/chrome.exe
                      Path("C:/Program Files (x86)/Google/Chrome/Application/chrome.exe"),
                      Path("C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"),
                      Path("C:/Program Files/Microsoft/Edge/Application/msedge.exe")]
+
+
+# Every process this driver (or a browser test) starts is tracked, so a hung or crashed test cannot leave an orphaned browser or server.
+# Only processes started HERE are ever killed (by PID, with their children); nothing else on the machine is touched.
+_TRACKED: "dict[int, subprocess.Popen]" = {}
+
+
+def track(proc: "subprocess.Popen") -> "subprocess.Popen":
+    _TRACKED[proc.pid] = proc
+    return proc
+
+
+def kill_tree(proc: "subprocess.Popen", grace: float = 5.0) -> None:
+    """Stop a process we started and all its children (Chrome keeps renderer/GPU children alive after the parent exits)."""
+    try:
+        if proc.poll() is None:
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, timeout=30)
+            else:
+                proc.terminate()
+            try:
+                proc.wait(timeout=grace)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+    except Exception:                                   # cleanup must never mask the real test failure
+        pass
+    finally:
+        _TRACKED.pop(proc.pid, None)
+
+
+def kill_all_tracked() -> int:
+    procs = list(_TRACKED.values())
+    for proc in procs:
+        kill_tree(proc)
+    return len(procs)
+
+
+atexit.register(kill_all_tracked)
+
+
+class Watchdog:
+    """Per-test deadline: if a test hangs, every tracked browser/server is killed so the blocked call fails fast instead of waiting forever."""
+
+    def __init__(self, seconds: float):
+        self.seconds, self.fired, self._timer = seconds, False, None
+
+    def _fire(self):
+        self.fired = True
+        kill_all_tracked()
+
+    def __enter__(self):
+        self._timer = threading.Timer(self.seconds, self._fire)
+        self._timer.daemon = True
+        self._timer.start()
+        return self
+
+    def __exit__(self, *exc):
+        if self._timer:
+            self._timer.cancel()
 
 
 def find_browser() -> Optional[Path]:
@@ -33,10 +95,17 @@ class Browser:
 
     # ------------------------------------------------------------------ lifecycle
     def start(self) -> "Browser":
-        self.proc = subprocess.Popen(
+        try:
+            return self._start()
+        except BaseException:
+            self.stop()                          # a failed start must not leave the browser running
+            raise
+
+    def _start(self) -> "Browser":
+        self.proc = track(subprocess.Popen(
             [str(self.exe), "--headless=new", "--disable-gpu", "--no-sandbox", "--no-first-run",
              f"--remote-debugging-port={self.port}", f"--user-data-dir={self.profile}",
-             "--window-size=1400,1000", "about:blank"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+             "--window-size=1400,1000", "about:blank"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
         deadline = time.time() + 30
         target = None
         while time.time() < deadline and target is None:
@@ -54,16 +123,15 @@ class Browser:
 
     def stop(self) -> None:
         try:
-            if self.ws is not None:
+            if self.ws is not None and not self.loop.is_closed():
                 self.loop.run_until_complete(self.ws.close())
+        except Exception:
+            pass
         finally:
             if self.proc is not None:
-                self.proc.terminate()
-                try:
-                    self.proc.wait(timeout=15)
-                except subprocess.TimeoutExpired:
-                    self.proc.kill()
-            self.loop.close()
+                kill_tree(self.proc)
+            if not self.loop.is_closed():
+                self.loop.close()
 
     # ---------------------------------------------------------------------- protocol
     async def _send(self, method: str, params: dict) -> dict:

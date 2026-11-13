@@ -82,3 +82,14 @@ operator opened the dashboard while it was exposed (it listens on localhost only
 - **Still open or by design:** the service API anonymous mode for legacy open projects (an explicit migration path exists); trusted internal
   components read across projects; studio admins see studio-wide security events by design; no TLS (localhost only); the Streamlit WebSocket
   transport was not attacked independently; scripts that call services directly are outside the dashboard guarantee.
+
+## Pass 5 addendum 3: S6, S7 and the project access policy
+- **S7 (high):** the author or submitter of a deliverable could approve it themselves. Fixed with the approvals' separation-of-duties rule (refused while
+  another eligible reviewer exists; a one-person studio is allowed and audited as self-reviewed). `tests/security/test_deliverable_separation_of_duties.py`.
+- **S6:** provider readiness/activation, the membership transition report and the global pending-approvals list were raw reads in views; now scoped.
+  `tests/security/test_scoped_reads.py::test_dashboard_views_call_only_reviewed_service_methods` fails the build if a view calls any service method that
+  has not been reviewed for authorization, so a new raw read cannot slip in silently.
+- **Access policy** (`docs/SECURITY.md` 6g, `tests/security/test_legacy_project_policy.py`): new projects are members-only; legacy open projects are never
+  migrated silently; migration is owner-only, confirmed, all-or-nothing, audited, reversible; anonymous callers never read private data.
+- **Still not claimed:** that no other path exists. Open items: the service API's anonymous mode for legacy open projects (by design), trusted internal
+  components, scripts calling services directly, no TLS (localhost only), the Streamlit transport itself not attacked independently.

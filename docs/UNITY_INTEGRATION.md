@@ -143,3 +143,32 @@ built-in modules, so no package registry is needed. The scene is created once by
 three-object scene, not a content-rich game; PlayMode ran headless (`-nographics`), so rendering was never looked at; builds take
 20-25 s here, long builds and concurrent runs were not tested; Unity's own licensing client logs signature warnings (as in the earlier
 probe) but did not block anything. The generator and driver are test tooling under `tests/live`, not product code.
+
+## How to run the real Unity 2022.3 validation (exact procedure)
+The real-editor validation is **opt-in**: it is skipped in a normal test run, so a green default run does NOT prove the Unity path.
+It needs no money, no network and no keys, but it launches the real Unity editor in batch mode (it uses the machine's Unity licence).
+
+1. Prerequisite: Unity Editor **2022.3.x** installed. The default location checked is
+   `C:\Program Files\Unity\Hub\Editor\2022.3.28f1\Editor\Unity.exe`; for another path set `STUDIOOS_REAL_UNITY_EDITOR` to the full
+   path of `Unity.exe`. No other Unity setting, account action or package registry access is needed (Test Framework and NUnit come from
+   tarballs inside the editor install).
+2. Run from the repository root (PowerShell or cmd):
+   ```bat
+   set STUDIOOS_REAL_UNITY_TESTS=1
+   set PYTHONPATH=src;.
+   .venv\Scripts\python.exe -m pytest -v -s -p no:cacheprovider tests\live\test_unity_real_game.py
+   ```
+   Or the driver alone: `.venv\Scripts\python.exe -m tests.live.unity_real_game --workdir <a NEW empty folder>`.
+3. What it does: generates a **disposable game project** from `tests/live/unity_game_template` into a pytest temporary folder (a non-empty
+   target folder is refused), then drives it through StudioOS with an isolated database: register + inspect, build-configuration and asset
+   validation, EditMode tests (13), PlayMode tests (7), a Windows build with artifact checks, a smoke run of the built player, injected
+   syntax error / missing type / failing test (each must fail and be classified correctly), recovery after each, and audit-chain verification.
+   It never opens, modifies or builds any project of yours.
+4. Expected: `4 passed` (the real run plus three always-on template checks), about 2-3 minutes on a warm machine (the first ever open of a
+   Unity project is slower). Unity's licensing-client lines in the log are normal.
+5. If it fails: the failing step and its detail are printed (`[FAIL ] <step>: ...`); the Unity log of that step is in the temporary work
+   folder shown in the output. Missing editor -> the test is skipped with a reason, never reported as passed.
+
+**Last real run: 2026-11-13, Unity 2022.3.28f1, Windows 11: 4 passed in 122 s; 17 of 17 steps OK** (EditMode 13/13, PlayMode 7/7, build
+succeeded, smoke run PASS, injected syntax/missing-type/failing-test cases classified and recovered, audit chain verified).
+Not verified by it: IL2CPP/other platforms/patch versions, content-rich games, rendering, long or concurrent builds.

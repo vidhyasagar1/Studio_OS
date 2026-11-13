@@ -1,7 +1,7 @@
 import streamlit as st
 
 from ...core.models import ALLOWED_CURRENCIES, BudgetCategory
-from ..components.ui import reads, page_header, need_actor, project_picker, run_action, table
+from ..components.ui import reads, current_principal, page_header, need_actor, project_picker, run_action, table
 from . import _budget_controls
 
 
@@ -23,7 +23,7 @@ def render(o) -> None:
     c[4].metric("Actual", f"{s.actual:,.2f}")
     c[5].metric("Remaining", "-" if s.remaining is None else f"{s.remaining:,.2f}")
     st.caption("Planned = a proposal. Committed = approved and reserved. Actual = spent, with reference and approval.")
-    pend = [a for a in o.approvals.pending() if a.project_id == project.id
+    pend = [a for a in o.insights.pending_approvals(current_principal(o)) if a.project_id == project.id
             and a.category.value in ("purchase", "paid_subscription", "budget_change")]
     if pend:
         st.write(f"**Pending expenditure approvals:** {len(pend)} (decide them in the Approval Center)")

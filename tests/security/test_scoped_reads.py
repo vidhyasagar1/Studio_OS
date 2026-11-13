@@ -219,3 +219,71 @@ def test_every_project_role_can_read_and_a_removed_member_cannot(world2, role):
     for name, call in calls2(o.reads(outsider), s, t, run).items():
         with pytest.raises(PermissionDenied):
             call()
+
+
+# --------------------------------------------------- the dashboard may call ONLY service methods that were reviewed for authorization
+REVIEWED_VIEW_CALLS = {
+    # writes: each service authorises and audits the operation itself (verified principal + project role + policy)
+    "access": {"add_member", "remove_member", "set_access_mode", "set_role", "transition_to_members", "visible_project_ids"},
+    "agents": {"activate", "deactivate", "list", "pause", "resume"},
+    "approvals": {"decide", "request", "revoke"},
+    "audit": {"create_checkpoint", "export_anchor", "log", "verify_against_anchor", "verify_integrity", "verify_integrity_as"},
+    "backups": {"apply_retention", "create", "list", "restore", "verify"},
+    "budget": {"add_actual", "add_planned", "add_usage_record", "release_reservation", "reserve", "set_approved_budget", "set_category_limit"},
+    "deliverables": {"create", "request_revision_of_approved", "review", "submit"},
+    "executions": {"attest_ai_result", "run", "schedule", "verify"},
+    "projects": {"add_milestone", "create_project", "set_execution_mode", "update_profile"},
+    "provider_activation": {"activate", "grant_project_permission", "request_activation", "revoke_activation"},
+    "quality": {"evaluate"}, "recovery": {"cancel_task", "resume"},
+    "releases": {"attach_build", "clear_for_publish", "create", "mark_candidate", "request_release_approval", "set_item"},
+    "scheduler": {"autonomous_tick", "preview", "run"},          # preview takes the caller's principal
+    "tasks": {"add_dependency", "assign", "create_task", "reassign", "refresh", "set_approval_requirement", "set_project_status",
+              "set_result", "submit", "transition"},
+    "unity": {"ingest_test_results"}, "unity_registry": {"add_asset", "inspect", "register", "set_asset_status"},
+    "unity_runner": {"run_build", "run_tests"},
+    "workflows": {"begin_stage", "cancel", "checkpoint", "definition_versions", "fail_stage", "initialize", "pause", "record_outcome",
+                  "recover", "register_definitions", "resume", "retry_stage", "start", "switch_mode"},
+    # reads that take the caller's principal (visibility enforced inside) or are studio-wide by design (no project data)
+    "director": {"collaboration_map", "decide_plan", "get_plan", "instantiate", "instantiate_plan", "parallel_batch", "plan_objective",
+                 "plans", "prepare_approval_requests", "propose_plan"},
+    "insights": {"approvals", "audit_events", "board_from", "next_actions", "overview", "pending_approvals", "project_agents",
+                 "provider_status", "workforce"},
+    "memory": {"conflict_report", "create", "dismiss_conflict", "history", "list", "resolve_conflict", "retrieve", "review", "supersede",
+               "update", "verification_history", "verify"},
+    "messaging": {"visible_messages"}, "reports": {"project_report", "quality_report", "save", "studio_report", "to_markdown"},
+    "tasks_reads": {"get_task", "history", "list_projects", "list_tasks", "readiness", "waiting_approval"},
+    "identity": {"authenticate", "create_operator", "deactivate_operator", "describe_operator", "is_valid", "list_operators",
+                 "operator_count", "permissions_of", "reactivate_operator", "revoke_operator_sessions", "revoke_session", "set_role"},
+    "security": {"governance", "login_failures", "operators", "project_access", "security_events", "system_health"},
+    "providers": {"get", "list"}, "workflow_registry": {"get", "list"}, "settings": {"public_dict"}, "fs": {"roots"},
+    "unity_runner_status": {"status"},
+}
+REVIEWED_VIEW_CALLS["tasks"] |= REVIEWED_VIEW_CALLS.pop("tasks_reads")
+REVIEWED_VIEW_CALLS["unity_runner"] |= REVIEWED_VIEW_CALLS.pop("unity_runner_status")
+
+
+def test_dashboard_views_call_only_reviewed_service_methods():
+    """Every `o.<service>.<method>(` in the dashboard must be in the reviewed set above. A new call (for example a new raw project read)
+    fails here until someone reviews its authorization and either routes it through ScopedReads or adds it to the set with a reason."""
+    found: dict[str, set[str]] = {}
+    for f in (Path(__file__).parents[2] / "src/studioos/dashboard").rglob("*.py"):
+        for m in re.finditer(r"\bo\.([a-z_]+)\.([a-z_]+)\(", f.read_text(encoding="utf-8")):
+            found.setdefault(m.group(1), set()).add(m.group(2))
+    found.pop("reads", None)
+    unreviewed = {svc: sorted(names - REVIEWED_VIEW_CALLS.get(svc, set())) for svc, names in found.items()
+                  if names - REVIEWED_VIEW_CALLS.get(svc, set())}
+    assert not unreviewed, f"unreviewed service calls in dashboard views: {unreviewed}"
+
+
+def test_scoped_provider_and_transition_reads_refuse_non_members(orch):
+    op = orch.people.operator
+    s = orch.projects.create_project("Secret Studio", "d", op)
+    out = person(orch, "Olive Outsider", "viewer")
+    R = orch.reads(out)
+    for call in (lambda: R.provider_readiness("anthropic", s.id), lambda: R.active_activation(s.id, "anthropic"),
+                 lambda: R.transition_report(s.id)):
+        with pytest.raises(PermissionDenied):
+            call()
+    with pytest.raises(PermissionDenied):
+        orch.reads(None).provider_readiness("anthropic", s.id)
+    assert orch.reads(op).provider_readiness("anthropic", s.id) is not None

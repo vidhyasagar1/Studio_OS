@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.browser.cdp import Browser, find_browser
+from tests.browser.cdp import Browser, find_browser, kill_tree, track
 from tests.conftest import PASSPHRASE, make_people
 
 REPO = Path(__file__).resolve().parents[2]
@@ -80,8 +80,8 @@ def qa_app():
         for k, v in old.items():
             os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
     log = open(tmp / "server.log", "wb")
-    srv = subprocess.Popen([sys.executable, "-m", "streamlit", "run", str(REPO / "src/studioos/dashboard/app.py"),
-                            "--server.port", str(APP_PORT)], cwd=str(REPO), env=env, stdout=log, stderr=subprocess.STDOUT)
+    srv = track(subprocess.Popen([sys.executable, "-m", "streamlit", "run", str(REPO / "src/studioos/dashboard/app.py"),
+                            "--server.port", str(APP_PORT)], cwd=str(REPO), env=env, stdout=log, stderr=subprocess.STDOUT))
     for _ in range(60):
         try:
             urllib.request.urlopen(f"http://localhost:{APP_PORT}/_stcore/health", timeout=2)
@@ -89,11 +89,10 @@ def qa_app():
         except OSError:
             time.sleep(1)
     else:
-        srv.terminate()
+        kill_tree(srv)
         pytest.fail("the QA dashboard did not start")
     yield {"url": f"http://localhost:{APP_PORT}", "db": tmp / "qa.db", "ids": ids, "tmp": tmp}
-    srv.terminate()
-    srv.wait(timeout=20)
+    kill_tree(srv)
     log.close()
     text = (tmp / "server.log").read_text(encoding="utf-8", errors="replace")
     if "Traceback" in text:

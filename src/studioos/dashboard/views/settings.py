@@ -2,7 +2,7 @@ import streamlit as st
 
 from ...core.health import all_ok, run_health_checks
 from ...core.migrations import current_version, latest_version
-from ..components.ui import page_header, need_actor, project_picker, run_action, table
+from ..components.ui import reads, page_header, need_actor, project_picker, run_action, table
 from . import _backups
 
 
@@ -66,9 +66,9 @@ def _provider_wizard(o, actor) -> None:
     project = project_picker(o, "pw_proj")
     if project is None:
         return
-    readiness = o.provider_activation.readiness(name, project.id)
+    readiness = reads(o).provider_readiness(name, project.id)
     table([{"check": c["check"], "ok": "OK" if c["ok"] else "missing", "detail": c["detail"]} for c in readiness["checks"]])
-    live = o.provider_activation.active_activation(project.id, name)
+    live = reads(o).active_activation(project.id, name)
     if live:
         st.success(f"Active: {live['calls_used']}/{live['max_calls']} calls used, expires {live['expires_at']}")
         reason = st.text_input("Reason for switching off", key="pw_revoke_reason")
