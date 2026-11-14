@@ -273,7 +273,7 @@ def test_security_dashboard_role_restrictions_and_unauthorized_navigation(app, b
     browser.click_text("a", "System Health")                              # health is readable by any verified human
     browser.wait_for("document.body.innerText.includes('health check')", what="system health for a viewer")
     open_tab(browser, "Migrations", "Schema version", "the migrations tab")
-    assert "20 / 20" in browser.text()
+    assert "21 / 21" in browser.text()
     browser.click_text("button", "Sign out")
     browser.wait_for("document.body.innerText.includes('Operator name')")
     sign_in(browser, "Vidhya")                                            # the studio owner sees the security data

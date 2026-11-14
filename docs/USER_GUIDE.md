@@ -110,3 +110,9 @@ on every page (`tests/integration/test_dashboard_wp10.py`).
 ## Reviewing deliverables
 A deliverable is approved by a human other than the one who wrote or submitted it, as long as another eligible reviewer exists in the
 project (a studio with a single reviewer may approve its own work; that is recorded as self-reviewed). Approved content is frozen.
+
+## Deleting projects, tasks and resetting the workspace
+Projects page: **Delete project...** (type the exact name). Task Management: **Delete task...**. Production > Release: **Delete release plan...**
+for a draft or rejected plan. Reports and Settings > System: **Reset workspace...** (studio owner only). Every dialog first shows what will be
+removed and what must stay (append-only history is hidden, never erased), and offers **Archive** where it is the better choice. Nothing runs
+until you confirm. Details and the per-module decisions are in `docs/DELETION.md`.

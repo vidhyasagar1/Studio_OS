@@ -263,3 +263,13 @@ This is the same rule approvals already had (rule 10j). The refusal is audited (
 rejecting your own work is allowed (it only makes the gate stricter). A one-person studio is not blocked: the approval is allowed and the
 audit entry carries `self_reviewed: true`. Before this fix the author could approve their own deliverable, which defeated the review gate.
 Tests: `tests/security/test_deliverable_separation_of_duties.py`; browser: `test_deliverable_review_flow_with_separate_reviewer`.
+
+## 6i. Governed deletion and workspace reset
+Deletion is enforced in `DeletionService` (backend), from a verified principal, never from the UI. Project delete needs project admin/owner
+(legacy open projects: the studio owner); task, release plan and milestone delete need `operate` on the record's own project (derived from
+the database, so forged ids cannot cross projects); the workspace reset is studio-owner only. Append-only history (ledger, approvals, memory
+versions, comments, scheduler decisions, deliverable versions, audit log) is never deleted: a record it references is tombstoned (scrubbed and
+hidden everywhere, access decisions treat it as nonexistent) instead. Every operation is a single transaction, needs a typed or ticked
+confirmation and a reason, re-checks blockers inside the write lock, and is audited (`project.deleted`, `task.deleted`, `workspace.reset`,
+`*.delete_refused`). The reset takes and verifies a backup first and verifies the final state before committing. Tests:
+`tests/security/test_deletion.py` and `tests/browser/test_deletion_browser.py`. See `docs/DELETION.md`.

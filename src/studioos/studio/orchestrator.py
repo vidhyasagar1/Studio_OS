@@ -41,6 +41,7 @@ from .director import StudioDirectorService
 from .event_manager import EventManager
 from .security_insights import SecurityInsights
 from .insights import StudioInsights
+from .deletion import DeletionService
 from .projects import ProjectService
 from .report_manager import ReportManager
 from .scheduler import Scheduler
@@ -132,6 +133,8 @@ class StudioOrchestrator:
         for _svc in (self.deliverables, self.quality, self.recovery, self.projects, self.releases):
             _svc.policy = self.policy
         self.projects.access = self.access
+        self.deletion = DeletionService(conn, self.tasks.for_component("deletion"), self.identity, self.policy, self.access,
+                                        audit=self.audit, backups=self.backups)
         self.provider_activation = ProviderActivation(self.providers, self.settings, self.approvals, self.budget,
                                                       self.identity, policy=self.policy, audit=self.audit,
                                                       tasks=self.tasks.for_component("providers"))

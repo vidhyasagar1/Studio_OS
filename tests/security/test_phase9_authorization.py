@@ -318,7 +318,13 @@ def test_every_project_action_records_its_denial_under_its_own_policy_key(w):
     ex = o.executions.schedule(exec_task.id, "deterministic", w.operator)
     ap = o.approvals.request(ActionCategory.DESTRUCTIVE_OP, "scoped", w.owner_a, project_id=w.a.id)
     plan = o.director.propose_plan(w.a.id, "A plan for a small game", w.owner_a)
+    rel = o.releases.create(w.a.id, "9.9.9", w.owner_a)
+    ms = o.projects.add_milestone(w.a.id, "denial milestone", w.owner_a)
     calls = {
+        "task.remove": lambda: o.deletion.delete_task(w.ta.id, out, confirm=True, reason="denied probe"),
+        "project.delete": lambda: o.deletion.delete_project(w.a.id, out, confirm_name="x", reason="denied probe"),
+        "release.remove_plan": lambda: o.deletion.delete_release_plan(rel.id, out, confirm=True, reason="denied probe"),
+        "milestone.remove": lambda: o.deletion.delete_milestone(ms.id, out, confirm=True, reason="denied probe"),
         "task.read": lambda: o.tasks.get_task(w.ta.id, out),
         "task.create": lambda: o.tasks.create_task(w.a.id, "x", acceptance_criteria=["x"], actor=out),
         "task.update": lambda: o.tasks.update_task(w.ta.id, out, title="x"),

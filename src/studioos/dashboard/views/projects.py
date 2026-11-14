@@ -3,6 +3,7 @@ import streamlit as st
 from ...core.exceptions import StudioOSError
 from ...studio.projects import MODES, STAGES
 from ...governance.project_access import ROLES
+from . import _deletion
 from ..components.ui import (reads, page_header, select_obj, badge, current_principal, demo_banner, md_escape, need_actor, operator_or_none, plain,
                              run_action, table, visible_projects)
 
@@ -56,6 +57,7 @@ def render(o) -> None:
     st.write(f"**Health:** {h['health']} " + ("- " + md_escape("; ".join(h["reasons"]), 400) if h["reasons"] else ""))
     st.subheader("Milestones")
     table([m.model_dump() for m in reads(o).milestones(p.id)], "No milestones yet.")
+    _deletion.milestone_controls(o, reads(o).milestones(p.id), operator_or_none(o))
     st.subheader("Team (agents with open tasks in this project)")
     table(o.insights.project_agents(p.id, current_principal(o)), "No agents are assigned to open tasks.")
     st.subheader("Access control")
@@ -115,6 +117,9 @@ def render(o) -> None:
         if new != p.status and st.button("Apply status", key="pj_apply"):
             if run_action(lambda: o.tasks.set_project_status(p.id, new, actor), "Status updated"):
                 st.rerun()
+    st.subheader("Delete project")
+    st.caption("Needs project admin or owner. Shows exactly what is removed and what must stay, and asks you to type the project name.")
+    _deletion.project_controls(o, p, operator_or_none(o))
     st.subheader("Unity (read-only inspection)")
     st.caption("Inspects a Unity project folder without modifying it. Nothing here builds a game. "
                "Paths must be absolute and inside the configured Unity roots (STUDIOOS_UNITY_ROOTS).")

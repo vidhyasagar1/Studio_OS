@@ -79,6 +79,13 @@ PROJECT_ACTIONS: dict[str, ActionSpec] = {
     "task.delete": ActionSpec("operate", audit_allowed=True, description="delete a draft task (also needs an approval)", agents=False),
     "task.review": ActionSpec("review", Permission.REVIEW_TASKS, True, "decide a review (completed / revision required)", agents=False),
     "task.set_gate": ActionSpec("admin", Permission.CHANGE_GOVERNANCE, True, "change a task's approval requirement", agents=False),
+    "task.remove": ActionSpec("operate", audit_allowed=True, description="delete a task (purge or tombstone; confirmation and reason required)",
+                              agents=False),
+    "project.delete": ActionSpec("admin", Permission.OPERATE, True,
+                                 "delete a project (purge or tombstone; typed name and reason required; legacy open projects also need the studio owner)",
+                                 agents=False),
+    "release.remove_plan": ActionSpec("operate", audit_allowed=True, description="delete a draft or rejected release plan", agents=False),
+    "milestone.remove": ActionSpec("operate", audit_allowed=True, description="delete a project milestone", agents=False),
     "workflow.create": ActionSpec("operate", description="initialize a workflow run", agents=False),
     "workflow.execute": ActionSpec("execute", description="start/pause/resume/cancel/recover a run, begin/fail/retry a stage", agents=False),
     "workflow.mode": ActionSpec("execute", audit_allowed=True, description="change a run's execution mode", agents=False),
@@ -133,6 +140,8 @@ STUDIO_ACTIONS: dict[str, StudioActionSpec] = {
     "backup.retention": StudioActionSpec(Permission.CHANGE_GOVERNANCE, description="remove old backups beyond the retention count"),
     "settings.log_level": StudioActionSpec(Permission.OPERATE, description="change the log level"),
     "settings.demo_data": StudioActionSpec(Permission.OPERATE, description="load the labelled demo project"),
+    "workspace.reset": StudioActionSpec(Permission.CHANGE_GOVERNANCE, description="owner-only workspace reset (verified backup first; "
+                                                                                  "users, sessions, settings, schema and audit are preserved)"),
     "workflow.register_definitions": StudioActionSpec(Permission.CHANGE_GOVERNANCE, ("workflow",),
                                                       description="persist workflow definitions (immutable versions)"),
 }

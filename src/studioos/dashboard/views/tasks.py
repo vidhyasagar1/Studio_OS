@@ -1,6 +1,7 @@
 import streamlit as st
 
 from ...core.models import ActionCategory, TaskPriority, TaskStatus
+from . import _deletion
 from ..components.ui import (reads, select_id, page_header, select_obj, badge, current_principal, demo_notice, lines, md_escape, need_actor, plain, project_picker,
                              run_action, table, visible_projects)
 
@@ -181,6 +182,7 @@ def render(o) -> None:
     if st.button("Save result notes", key="tk_save_result"):
         if run_action(lambda: o.tasks.set_result(t.id, result, actor), "Saved"):
             st.rerun()
+    _deletion.task_controls(o, t, actor)
 
     if o.identity.is_valid(actor) and "change_governance" in o.identity.permissions_of(actor):
         with st.expander("Change approval requirement (owner only, audited, before work starts)"):

@@ -50,7 +50,7 @@ def test_a_populated_pre_chain_database_migrates_with_its_history_preserved_and_
         c.execute("INSERT INTO audit_log (at,actor,actor_type,category,action,details) VALUES (?,?,?,?,?,?)",
                   (f"2026-01-0{i + 1}T00:00:00+00:00", "legacy-actor", "user", "c", f"old.event{i}", json.dumps({"i": i})))
     before = [dict(r) for r in c.execute("SELECT id,at,actor,action,details FROM audit_log ORDER BY id")]
-    assert migrations.migrate(c)[-4:] == ["017_audit_integrity", "018_money_minor_units", "019_provider_activations", "020_director_plans_and_outcomes"]
+    assert migrations.migrate(c)[-5:] == ["017_audit_integrity", "018_money_minor_units", "019_provider_activations", "020_director_plans_and_outcomes", "021_soft_delete"]
     a = AuditManager(c)
     b = a.boundary()
     assert b["legacy_last_id"] == 5 and b["legacy_count"] == 5

@@ -320,7 +320,7 @@ class MemoryManager:
             try:
                 policy.authorize("memory.read", principal, project_id, resource="memory")
                 cache[project_id] = True
-            except (PermissionDenied, AuthenticationError):
+            except (PermissionDenied, AuthenticationError, NotFoundError):     # NotFound: the project was deleted
                 cache[project_id] = False
         return cache[project_id]
 

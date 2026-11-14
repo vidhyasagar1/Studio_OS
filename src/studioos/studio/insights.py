@@ -54,6 +54,12 @@ class StudioInsights:
         if principal is None:
             return []
         vis = self.visible_project_ids(principal)
+        try:                      # the studio owner keeps the administrative history of DELETED projects (who, when, why)
+            from ..core.identity import Permission
+            self.o.identity.require_human(principal, Permission.MANAGE_OPERATORS)
+            vis = vis | {r[0] for r in self.o.conn.execute("SELECT id FROM projects WHERE deleted_at IS NOT NULL")}
+        except Exception:
+            pass
         out = []
         for e in self.o.audit.query(limit=5000, **filters):
             pid = self._audit_project_of(e)

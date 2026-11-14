@@ -28,6 +28,9 @@ div[data-testid="stMetricLabel"] {opacity:.8;}
 div[data-testid="stExpander"] {border-radius:10px;}
 div[data-testid="stForm"] {border-radius:12px; padding:1rem 1.2rem;}
 div.stButton > button, div[data-testid="stFormSubmitButton"] > button {border-radius:8px; font-weight:600;}
+[class*="st-key-del_"] button {border-color:#B3261E; color:#E5736B;}
+[class*="st-key-del_"] button:hover {background:#B3261E; color:#FFFFFF; border-color:#B3261E;}
+[class*="st-key-del_"] button:disabled {opacity:.45;}
 div.stButton > button:disabled {opacity:.45;}
 h2 {padding-bottom:.2rem;}
 .st-key-kanban [data-testid="stHorizontalBlock"] {flex-wrap:nowrap !important; overflow-x:auto; gap:1rem; padding-bottom:.9rem; align-items:flex-start;}

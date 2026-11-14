@@ -79,8 +79,8 @@ class ProjectAccess:
 
     # ----------------------------------------------------------------- reads
     def access_mode(self, project_id: int) -> str:
-        r = self.conn.execute("SELECT access_mode FROM projects WHERE id=?", (project_id,)).fetchone()
-        if r is None:
+        r = self.conn.execute("SELECT access_mode FROM projects WHERE id=? AND deleted_at IS NULL", (project_id,)).fetchone()
+        if r is None:                              # a deleted (tombstoned) project is gone for every access decision
             raise NotFoundError(f"project {project_id} not found")
         return r[0]
 
@@ -116,7 +116,7 @@ class ProjectAccess:
                 return None
             agent_id = p.id.split(":", 1)[-1]
             n = self.conn.execute(
-                "SELECT COUNT(*) FROM tasks WHERE project_id=? AND assignee_agent_id=? AND archived_at IS NULL "
+                "SELECT COUNT(*) FROM tasks WHERE project_id=? AND assignee_agent_id=? AND archived_at IS NULL AND deleted_at IS NULL "
                 "AND status NOT IN ('completed','cancelled')", (project_id, agent_id)).fetchone()[0]
             return None if n else f"agent '{agent_id}' has no open task in project {project_id}"
         # human

@@ -66,6 +66,8 @@ Agent definitions: `agents/<id>/profile.yaml` + `instructions.md` (repo root, da
      except through `AuditManager.log`, and never log secrets (redaction also applies by key name).
 10k. A phase is not "done" until each denied operation has a regression test; generated docs (`PROJECT_PERMISSION_MATRIX.md`) must match the code
      (`tests/unit/test_phase9_docs.py`). Never import `studioos.dashboard.app` in scripts: it initializes the default database.
+10l. Deletion goes through `studio/deletion.py` only (purge, or tombstone where append-only history references the record; owner/admin, typed confirmation,
+     reason, one transaction, audited; the workspace reset needs the studio owner and a verified backup). Never `DELETE` project data elsewhere; see `docs/DELETION.md`.
 11. Do not commit, push, or touch `main` without the founder's explicit instruction. No software installs.
 
 ## Conventions

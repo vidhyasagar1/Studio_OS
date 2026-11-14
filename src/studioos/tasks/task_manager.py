@@ -84,7 +84,7 @@ class TaskManager:
         return self.get_project(cur.lastrowid)
 
     def get_project(self, project_id: int) -> Project:
-        r = self.conn.execute("SELECT * FROM projects WHERE id=?", (project_id,)).fetchone()
+        r = self.conn.execute("SELECT * FROM projects WHERE id=? AND deleted_at IS NULL", (project_id,)).fetchone()
         if r is None:
             raise NotFoundError(f"project {project_id} not found")
         d = dict(r)
@@ -96,7 +96,7 @@ class TaskManager:
         return Project(**d)
 
     def list_projects(self) -> list[Project]:
-        return [self.get_project(r[0]) for r in self.conn.execute("SELECT id FROM projects ORDER BY id")]
+        return [self.get_project(r[0]) for r in self.conn.execute("SELECT id FROM projects WHERE deleted_at IS NULL ORDER BY id")]
 
     policy = None            # injected by the orchestrator
     access = None            # ProjectAccess, injected by the orchestrator
@@ -170,7 +170,7 @@ class TaskManager:
 
     def _get_task(self, task_id: int) -> Task:
         """Unchecked accessor for TaskManager's own use (callers authorize explicitly)."""
-        r = self.conn.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
+        r = self.conn.execute("SELECT * FROM tasks WHERE id=? AND deleted_at IS NULL", (task_id,)).fetchone()
         if r is None:
             raise NotFoundError(f"task {task_id} not found")
         return _task(r)
@@ -186,7 +186,7 @@ class TaskManager:
                    assignee: Optional[str] = None, priority: Optional[TaskPriority] = None,
                    text: Optional[str] = None, overdue_before: Optional[str] = None,
                    include_archived: bool = False) -> list[Task]:
-        clauses, args = [], []
+        clauses, args = ["deleted_at IS NULL"], []            # tombstoned (deleted) tasks never appear
         if not include_archived:
             clauses.append("archived_at IS NULL")
         for col, val in (("project_id", project_id), ("status", status.value if status else None),

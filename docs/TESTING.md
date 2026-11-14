@@ -80,3 +80,8 @@ No coverage measurement; no fuzzing beyond the hostile-input tests for the log a
 ## Adding tests
 Use `orch` for anything that touches governance; pass real principals (never name strings); assert the refusal *and* that nothing
 changed; never loosen an assertion to make a test pass.
+
+## Deletion tests
+`tests/security/test_deletion.py` (backend and security: authorized and unauthorized deletion, forged and cross-project ids, blockers, shared
+files, rollback, audit, preview purity, reset and backup restoration) and `tests/browser/test_deletion_browser.py` (real Chrome: typed-name
+project deletion, task deletion, viewer refusals, owner-only reset).

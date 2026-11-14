@@ -3,7 +3,7 @@ import streamlit as st
 from ...core.health import all_ok, run_health_checks
 from ...core.migrations import current_version, latest_version
 from ..components.ui import reads, page_header, need_actor, project_picker, run_action, table
-from . import _backups
+from . import _backups, _deletion
 
 
 def render(o) -> None:
@@ -41,6 +41,7 @@ def render(o) -> None:
         if st.button("Load demo data", key="st_demo"):
             if run_action(lambda: o.seed_demo(actor), "Demo project ready"):
                 st.rerun()
+    _deletion.reset_controls(o, actor)
 
 
 def _provider_wizard(o, actor) -> None:

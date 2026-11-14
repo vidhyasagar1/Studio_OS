@@ -4,6 +4,7 @@ import streamlit as st
 
 from ...integrations.unity.registry import ASSET_STATUSES
 from ...production.deliverables import TYPES
+from . import _deletion
 from ..components.ui import (page_header, select_obj, badge, current_principal, md_escape, need_actor, plain, project_picker, run_action, table)
 
 
@@ -204,6 +205,7 @@ def _release(o, project, actor) -> None:
     if not plans:
         return
     plan = select_obj("Release plan", plans, format_func=lambda p: f"{p.version} [{p.status}]", key="rl_sel")
+    _deletion.release_plan_controls(o, plan, actor)
     ready = R.release_readiness(plan.id)
     (st.success if ready["ready"] else st.error)("Ready for candidate" if ready["ready"] else "Not ready")
     for b in ready["blockers"]:

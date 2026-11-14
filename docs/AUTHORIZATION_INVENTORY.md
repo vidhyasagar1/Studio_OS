@@ -24,6 +24,10 @@ Every key has a negative test (`test_phase9_authorization.py`, `test_wp2_studio_
 | project action | `task.delete` | project capability `operate` + global `operate` | human member, system | `tasks/task_manager.py` |
 | project action | `task.review` | project capability `review` + global `review_tasks` | human member, system | `governance/project_access.py`, `tasks/task_manager.py` |
 | project action | `task.set_gate` | project capability `admin` + global `change_governance` | human member, system | `tasks/task_manager.py` |
+| project action | `task.remove` | project capability `operate` + global `operate` | human member, system | `studio/deletion.py` |
+| project action | `project.delete` | project capability `admin` + global `operate` | human member, system | `studio/deletion.py` |
+| project action | `release.remove_plan` | project capability `operate` + global `operate` | human member, system | `studio/deletion.py` |
+| project action | `milestone.remove` | project capability `operate` + global `operate` | human member, system | `studio/deletion.py` |
 | project action | `workflow.create` | project capability `operate` + global `operate` | human member, system | `governance/project_access.py`, `workflows/workflow_engine.py` |
 | project action | `workflow.execute` | project capability `execute` + global `operate` | human member, system | `governance/project_access.py`, `workflows/workflow_engine.py` |
 | project action | `workflow.mode` | project capability `execute` + global `operate` | human member, system | `workflows/workflow_engine.py` |
@@ -58,6 +62,7 @@ Every key has a negative test (`test_phase9_authorization.py`, `test_wp2_studio_
 | studio action | `backup.retention` | global `change_governance` | human; system: none; agents: never | `core/backup_service.py` |
 | studio action | `settings.log_level` | global `operate` | human; system: none; agents: never | `studio/orchestrator.py` |
 | studio action | `settings.demo_data` | global `operate` | human; system: none; agents: never | `studio/orchestrator.py` |
+| studio action | `workspace.reset` | global `change_governance` | human; system: none; agents: never | `studio/deletion.py` |
 | studio action | `workflow.register_definitions` | global `change_governance` | human; system: system:workflow; agents: never | `workflows/workflow_engine.py` |
 | domain rule | `agent.execute_task` | rule-specific (see PolicyManager) | see rule | `agents/runtime.py` |
 | domain rule | `budget.change` | rule-specific (see PolicyManager) | see rule | `governance/budget_manager.py` |

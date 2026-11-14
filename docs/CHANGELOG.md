@@ -83,3 +83,8 @@
 - M7 Dashboard: 10 dark-themed pages on real data; demo data labelled.
 - M8 Tests + docs + Windows scripts; provider architecture; Unity/Git/Steam foundations.
 - Replaced the earlier prototype layout (initial scaffold of this session) with the structure described in ARCHITECTURE.md.
+
+## Governed deletion and workspace reset
+Added `DeletionService`, migration 021 (`deleted_at`/`deleted_by` on projects and tasks), delete dialogs, the owner-only workspace reset with
+a verified backup, and `docs/DELETION.md`. New policy keys: `project.delete`, `task.remove`, `release.remove_plan`, `milestone.remove`,
+`workspace.reset`.

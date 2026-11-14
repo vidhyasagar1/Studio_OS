@@ -57,6 +57,7 @@ def cases(o):
         "backup.list": (lambda who: o.backups.list(who), {"viewer", "agent", "system-scheduler", "system-workflow",
                                                           "system-registry", "name-string", "none"}, "operator"),
         "backup.restore": (lambda who: o.backups.restore(FAKE_BACKUP, who, confirm=True), everyone - {"owner"}, "owner"),
+        "workspace.reset": (lambda who: o.deletion.reset_inventory(who), everyone - {"owner"}, "owner"),
         "backup.retention": (lambda who: o.backups.apply_retention(who, 1), everyone - {"owner"}, "owner"),
         "workflow.register_definitions": (lambda who: o.workflows.register_definitions(who),
                                           everyone - {"owner", "system-workflow"}, "system-workflow"),

@@ -237,8 +237,11 @@ REVIEWED_VIEW_CALLS = {
     "quality": {"evaluate"}, "recovery": {"cancel_task", "resume"},
     "releases": {"attach_build", "clear_for_publish", "create", "mark_candidate", "request_release_approval", "set_item"},
     "scheduler": {"autonomous_tick", "preview", "run"},          # preview takes the caller's principal
-    "tasks": {"add_dependency", "assign", "create_task", "reassign", "refresh", "set_approval_requirement", "set_project_status",
-              "set_result", "submit", "transition"},
+    "tasks": {"add_dependency", "archive_task", "assign", "create_task", "reassign", "refresh", "set_approval_requirement",
+              "set_project_status", "set_result", "submit", "transition"},
+    # every one authorizes in the backend (DeletionService) from the verified principal; the dialogs only pass the typed confirmation
+    "deletion": {"delete_milestone", "delete_project", "delete_release_plan", "delete_task", "project_inventory", "reset_inventory",
+                 "reset_workspace", "task_inventory"},
     "unity": {"ingest_test_results"}, "unity_registry": {"add_asset", "inspect", "register", "set_asset_status"},
     "unity_runner": {"run_build", "run_tests"},
     "workflows": {"begin_stage", "cancel", "checkpoint", "definition_versions", "fail_stage", "initialize", "pause", "record_outcome",

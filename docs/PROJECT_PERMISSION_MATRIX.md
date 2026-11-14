@@ -70,6 +70,10 @@ a project admin.
 | `task.delete` | operate | operate | never | yes | delete a draft task (also needs an approval) |
 | `task.review` | review | review_tasks | never | yes | decide a review (completed / revision required) |
 | `task.set_gate` | admin | change_governance | never | yes | change a task's approval requirement |
+| `task.remove` | operate | operate | never | yes | delete a task (purge or tombstone; confirmation and reason required) |
+| `project.delete` | admin | operate | never | yes | delete a project (purge or tombstone; typed name and reason required; legacy open projects also need the studio owner) |
+| `release.remove_plan` | operate | operate | never | yes | delete a draft or rejected release plan |
+| `milestone.remove` | operate | operate | never | yes | delete a project milestone |
 | `workflow.create` | operate | operate | never | no | initialize a workflow run |
 | `workflow.execute` | execute | operate | never | no | start/pause/resume/cancel/recover a run, begin/fail/retry a stage |
 | `workflow.mode` | execute | operate | never | yes | change a run's execution mode |
